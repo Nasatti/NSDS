@@ -1,0 +1,364 @@
+\chapter{Flussi Event-Driven e Integrazione IoT con Node-RED}
+
+\section{Richiami di JavaScript per Node-RED}
+
+Node-RED è costruito su \textbf{Node.js} e utilizza \textbf{JavaScript} come linguaggio nativo all'interno dei nodi \texttt{function}. Conoscere la tipizzazione dinamica, le regole di visibilità (scoping) e il modello a oggetti di JavaScript è essenziale per evitare errori a runtime durante la manipolazione dei messaggi.
+
+\subsection{Variabili, Scoping e Tipizzazione Dinamica}
+JavaScript è un linguaggio a \textit{tipizzazione dinamica}: le variabili non possiedono un tipo statico, ma il tipo è associato al valore a runtime (\texttt{number}, \texttt{string}, \texttt{boolean}, \texttt{object}, \texttt{undefined}, \texttt{null}). Esistono tre parole chiave per la dichiarazione:
+\begin{itemize}
+    \item \textbf{\texttt{var}}: visibilità di funzione (o globale), soggetta a \textit{hoisting} e a sovrascritture accidentali. Da evitare nel codice moderno.
+    \item \textbf{\texttt{let}}: visibilità di blocco (\texttt{\{ ... \}}) e riassegnabile. Ideale per contatori di ciclo e variabili mutabili.
+    \item \textbf{\texttt{const}}: visibilità di blocco con riferimento immutabile (non è possibile riassegnare la variabile, ma è comunque possibile modificare le proprietà interne di un oggetto o di un array).
+\end{itemize}
+
+Un tranello classico riguarda il confronto di uguaglianza:
+\begin{itemize}
+    \item \textbf{Uguaglianza debole (\texttt{==}, \texttt{!=})}: effettua conversioni implicite di tipo (es. \texttt{"5" == 5} è \texttt{true}, così come \texttt{null == undefined}).
+    \item \textbf{Uguaglianza stretta (\texttt{===}, \texttt{!==})}: confronta valore e tipo senza conversioni (es. \texttt{"5" === 5} è \texttt{false}). Usare sempre \texttt{===} e \texttt{!==} nei nodi \texttt{function}.
+\end{itemize}
+
+\subsection{Funzioni, Array, Oggetti e JSON}
+In JavaScript le funzioni sono \textbf{cittadini di prima classe}: possono essere assegnate a variabili, passate come argomenti (callback) e scritte in forma compatta come \textit{arrow function} (\texttt{(x) => x * 2}). Gli array (\texttt{[1, 2, 3]}) sono collezioni dinamiche indicizzate da zero dotate di metodi funzionali come \texttt{.map()}, \texttt{.filter()}, \texttt{.push()} e \texttt{String.prototype.split()}.
+
+Gli oggetti sono collezioni di coppie chiave-valore (\texttt{\{ city: "Milan", temp: 18.5 \}}) le cui proprietà possono essere lette, aggiunte o rimosse dinamicamente tramite notazione puntata (\texttt{obj.temp}), a parentesi quadre (\texttt{obj["temp"]}) o con l'operatore \texttt{delete obj.prop}. La sintassi degli oggetti mappa direttamente su \textbf{JSON} (\textit{JavaScript Object Notation}):
+\begin{itemize}
+    \item \texttt{JSON.stringify(obj)} serializza un oggetto JavaScript in una stringa UTF-8 per la trasmissione in rete o il salvataggio su file.
+    \item \texttt{JSON.parse(str)} deserializza una stringa JSON ricostruendo l'oggetto JavaScript corrispondente.
+\end{itemize}
+
+\section{Architettura e Modello di Esecuzione di Node-RED}
+
+\subsection{Programmazione Dataflow Visuale su Node.js}
+\textbf{Node-RED} è uno strumento visuale basato su browser ed eseguito su \textbf{Node.js} per collegare dispositivi hardware, API e servizi online. Le applicazioni sono modellate come grafi diretti chiamati \textbf{flow}, secondo il paradigma di \textbf{programmazione dataflow}:
+\begin{itemize}
+    \item I \textbf{nodi} rappresentano unità di elaborazione autonome (scatole nere con zero o più porte di ingresso e di uscita).
+    \item I \textbf{collegamenti} (wires) connettono l'uscita di un nodo all'ingresso del successivo, trasportando \textbf{messaggi} discreti in formato simile a JSON.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_03/basics_palette.png}
+\caption{Interfaccia dell'editor Node-RED: palette dei nodi (sinistra), area di lavoro dei flow (centro) e pannello debug/info (destra).}
+\label{fig:nodered_palette_it}
+\end{figure}
+
+Poiché Node-RED gira sull'\textbf{event loop single-thread, event-driven e non bloccante} di Node.js:
+\begin{enumerate}
+    \item \textbf{Basso Overhead ed Elevata Concorrenza I/O}: migliaia di connessioni di rete (HTTP, MQTT, UDP, WebSocket) vengono gestite su un unico thread senza costi di creazione di nuovi thread né contesa su lock.
+    \item \textbf{Rischio di Blocco del Thread}: cicli sincroni intensivi lato CPU dentro un nodo \texttt{function} bloccano l'intero event loop di Node.js, congelando tutti gli altri flow e gli eventi di rete in ingresso.
+\end{enumerate}
+
+\subsection{Categorie di Nodi e Anatomia di un Flow}
+Ogni nodo nella palette appartiene a una di tre categorie funzionali (Figura~\ref{fig:nodered_node_types_it}):
+\begin{itemize}
+    \item \textbf{Input Nodes} (0 ingressi, $\ge 1$ uscite): iniettano messaggi nel flow su azione manuale/timer (\texttt{inject}) oppure alla ricezione di eventi esterni (\texttt{mqtt in}, \texttt{udp in}, \texttt{http in}, ricevitore Telegram).
+    \item \textbf{Processing Nodes} ($\ge 1$ ingressi, $\ge 1$ uscite): trasformano, filtrano, instradano o aggregano messaggi (\texttt{function}, \texttt{switch}, \texttt{change}, \texttt{template}, \texttt{json}, \texttt{delay}).
+    \item \textbf{Output Nodes} ($\ge 1$ ingressi, 0 uscite): fungono da sink per visualizzare dati (\texttt{debug}), scrivere su disco (\texttt{file}) o trasmettere in rete (\texttt{mqtt out}, \texttt{udp out}, \texttt{http request} / response).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_flow_example1.png}
+\caption{Flow minimale in Node-RED che collega un nodo di input \texttt{inject} a un nodo di output \texttt{debug}.}
+\label{fig:nodered_flow1_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_node_types.png}
+\caption{Classificazione dei nodi Node-RED in nodi di Input, Processing e Output.}
+\label{fig:nodered_node_types_it}
+\end{figure}
+
+\subsection{Struttura del Messaggio ed Esecuzione Asincrona}
+Un messaggio in Node-RED è un oggetto JavaScript chiamato per convenzione \texttt{msg}, contenente:
+\begin{itemize}
+    \item \texttt{msg.payload}: il dato principale trasportato (valore primitivo, array, oggetto oppure \texttt{Buffer}).
+    \item \texttt{msg.topic}: una stringa opzionale che identifica l'argomento del messaggio (molto usata da MQTT e dai nodi di instradamento).
+    \item \texttt{msg.\_msgid}: un identificatore univoco assegnato automaticamente dal runtime per il tracciamento.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_async_exec.png}
+\caption{Esecuzione asincrona su rami paralleli in Node-RED.}
+\label{fig:nodered_async_it}
+\end{figure}
+
+Quando una stessa porta di uscita è collegata a più nodi a valle (Figura~\ref{fig:nodered_async_it}), il runtime schedula ogni ramo in modo asincrono sull'event loop. Node-RED \textbf{clona} automaticamente l'oggetto \texttt{msg} per tutti i rami successivi al primo (per evitare interferenze indesiderate tra rami paralleli), passando invece il riferimento originale a uno dei rami per efficienza.
+
+\section{Nodi di Elaborazione e Pattern per Nodi Function}
+
+\subsection{Nodi Integrati vs. Nodi Function}
+Prima di scrivere codice JavaScript personalizzato, molte trasformazioni standard possono essere espresse in modo dichiarativo con nodi integrati:
+\begin{itemize}
+    \item \textbf{\texttt{change}}: imposta, modifica, elimina o sposta proprietà su \texttt{msg}, \texttt{flow} o \texttt{global}.
+    \item \textbf{\texttt{switch}}: instrada i messaggi verso porte di uscita diverse in base a confronti su proprietà o espressioni regolari.
+    \item \textbf{\texttt{template}}: formatta stringhe (es. testo per bot, HTML o SQL) tramite sintassi Mustache come \texttt{\{\{payload\}\}}.
+    \item \textbf{\texttt{json}}: converte automaticamente tra stringhe JSON e oggetti JavaScript.
+\end{itemize}
+
+Quando invece servono logica stateful, parsing di stringhe o calcoli articolati, il nodo \textbf{\texttt{function}} esegue codice JavaScript arbitrario su ogni \texttt{msg} in ingresso (Figura~\ref{fig:nodered_func_io_it}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/func_node_io.png}
+\caption{Anatomia di un nodo \texttt{function}: riceve \texttt{msg}, esegue codice JavaScript e restituisce uno o più messaggi.}
+\label{fig:nodered_func_io_it}
+\end{figure}
+
+\subsection{Pattern Principali nei Nodi Function}
+\begin{enumerate}
+    \item \textbf{Scarto di un Messaggio}: restituire \texttt{null} interrompe la propagazione su quel ramo (utile per filtrare input non validi o soglie non superate).
+    \item \textbf{Arricchimento o Sovrascrittura di \texttt{msg}}: modificare \texttt{msg.payload} o aggiungere campi personalizzati (es. \texttt{msg.city = "Milan"}) terminando con \texttt{return msg;}.
+    \item \textbf{Instradamento Multi-Output}: configurare un nodo \texttt{function} con $N$ porte di uscita e restituire un array di lunghezza $N$, inserendo \texttt{null} nelle posizioni su cui non si vuole emettere nulla (Figura~\ref{fig:nodered_multi_out_it}).
+    \item \textbf{Emissione Multi-Messaggio}: restituire un array annidato \texttt{[[msg1, msg2]]} invia più messaggi in sequenza su una singola porta; in alternativa, \texttt{node.send(msg)} invia messaggi in modo asincrono prima del \texttt{return}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/func_multi_output.png}
+\caption{Nodo \texttt{function} multi-output per l'instradamento condizionale su porte distinte.}
+\label{fig:nodered_multi_out_it}
+\end{figure}
+
+\begin{lstlisting}[language=Java, caption={Instradamento multi-output e scarto dei messaggi in un nodo Function.}]
+// Nodo configurato con 2 uscite: [0] = allarme alta temp, [1] = log normale
+let tempC = msg.payload.tempc;
+if (tempC === undefined) {
+    return null; // Scarta messaggio malformato
+}
+if (tempC > 25) {
+    msg.payload = "ALERT: Temperatura elevata " + tempC + "C";
+    return [msg, null]; // Emette solo sull'uscita 1
+} else {
+    return [null, msg]; // Emette solo sull'uscita 2
+}
+\end{lstlisting}
+
+\section{Gestione dello Stato e Condivisione dei Dati}
+
+Poiché ogni messaggio in ingresso avvia una nuova esecuzione del nodo \texttt{function}, le variabili locali dichiarate con \texttt{let} o \texttt{var} vengono distrutte al termine dell'esecuzione. Per mantenere uno stato tra esecuzioni successive (es. contatori, medie mobili o cache per rilevare variazioni) si utilizzano i \textbf{file locali} oppure la \textbf{Context API} di Node-RED.
+
+\subsection{Persistenza su File vs. Scope di Contesto}
+L'uso dei nodi \texttt{file} (scrittura/append) e \texttt{file in} (lettura) rende lo stato persistente anche a fronte di riavvii del processo. Tuttavia, come mostrato nell'esempio del contatore a lezione, gestire un ciclo lettura--parsing--incremento--scrittura tramite file risulta verboso e introduce latenza di I/O su disco ad ogni messaggio.
+
+Node-RED offre quindi un archivio chiave-valore in memoria (configurabile anche come persistente) su tre diversi \textbf{scope di contesto}:
+\begin{itemize}
+    \item \textbf{Node Context (\texttt{context})}: privato della singola istanza di nodo \texttt{function}. Ideale per stati locali come la misura precedente di un sensore:
+    \texttt{let prev = context.get("prevTemp"); context.set("prevTemp", curr);}
+    \item \textbf{Flow Context (\texttt{flow})}: condiviso tra tutti i nodi appartenenti allo stesso tab (flow), utile ad esempio per condividere contatori tra un handler Telegram e un logger periodico nello stesso tab.
+    \item \textbf{Global Context (\texttt{global})}: condiviso tra tutti i tab dell'intera istanza Node-RED (es. allarmi cross-tab o tabelle di configurazione globali).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/data_sharing_counter.png}
+\caption{Implementazione di un contatore stateful tramite Node Context al posto dell'I/O su file.}
+\label{fig:nodered_context_it}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Confronto tra i meccanismi di condivisione dei dati in Node-RED.}
+\label{tab:nodered_context_it}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Meccanismo} & \textbf{Visibilità} & \textbf{Persistenza di Default} & \textbf{Casi d'Uso e Trade-off} \\
+\midrule
+Variabili Locali & Singola invocazione & Nessuna (effimera) & Calcoli temporanei limitati al singolo messaggio. \\
+\texttt{context.get/set} & Singolo nodo & RAM (persa al riavvio/redeploy se non configurato) & Stato locale rapido $O(1)$ (valore precedente, cache locale). \\
+\texttt{flow.get/set} & Singolo tab (flow) & RAM (come sopra) & Coordinamento tra rami paralleli nello stesso tab. \\
+\texttt{global.get/set} & Tutti i tab & RAM (come sopra) & Stato globale dell'applicazione; maggior rischio di collisione sulle chiavi. \\
+\texttt{file} / \texttt{file in} & Sistema (OS) & Non volatile (disco) & Log persistenti e stato durevole ai crash; elevata latenza I/O. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Semantica al Redeploy e Fault Handling.} Per default Node-RED utilizza lo store \texttt{memory}, per cui i dati di contesto si perdono al riavvio del server. Configurando lo store \texttt{localfilesystem} in \texttt{settings.js}, Node-RED salva periodicamente il contesto su disco garantendo la sopravvivenza ai riavvii senza dover cablare nodi \texttt{file} manuali.
+
+\section{Comunicazione in Rete: UDP e Serializzazione JSON}
+
+\subsection{Serializzazione dei Dati e JSON}
+Quando più istanze Node-RED o dispositivi IoT eterogenei scambiano strutture dati in rete, gli oggetti JavaScript in memoria non possono essere trasmessi direttamente a causa delle differenze architetturali tra host (endianness, dimensione delle parole, rappresentazione interna). La \textbf{serializzazione} converte gli oggetti in un formato testuale o binario indipendente dalla piattaforma. Node-RED adotta nativamente \textbf{JSON} (nodo \texttt{json}, oppure \texttt{JSON.stringify} / \texttt{JSON.parse}) per leggibilità e integrazione immediata con JavaScript.
+
+\subsection{Socket UDP in Node-RED}
+Il protocollo \textbf{UDP (User Datagram Protocol)} offre un trasporto a datagrammi senza connessione e non affidabile:
+\begin{itemize}
+    \item \textbf{Latenza e Overhead}: assenza di handshake iniziale e header minimo di 8 byte, ideale per telemetria periodica a bassa latenza.
+    \item \textbf{Semantica di Consegna}: \textit{at-most-once} (best-effort) — i pacchetti possono andare persi, arrivare duplicati o fuori ordine senza ritrasmissione.
+\end{itemize}
+
+Node-RED mette a disposizione due nodi dedicati (Figura~\ref{fig:nodered_udp_it}):
+\begin{itemize}
+    \item \textbf{\texttt{udp in}}: rimane in ascolto su una porta UDP locale ed emette i datagrammi ricevuti come \texttt{String} o \texttt{Buffer}, allegando \texttt{msg.ip} e \texttt{msg.port} del mittente.
+    \item \textbf{\texttt{udp out}}: invia \texttt{msg.payload} verso un IP/porta statici oppure dinamicamente agli indirizzi specificati in \texttt{msg.ip} e \texttt{msg.port}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/udp_example.png}
+\caption{Invio e ricezione di datagrammi UDP in Node-RED.}
+\label{fig:nodered_udp_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/udp_json.png}
+\caption{Serializzazione di oggetti JavaScript strutturati in stringhe JSON su UDP.}
+\label{fig:nodered_udp_json_it}
+\end{figure}
+
+\section{Comunicazione in Rete: MQTT e Modello Publish/Subscribe}
+
+\subsection{Il Paradigma Publish/Subscribe}
+A differenza della comunicazione punto-punto via UDP o HTTP, il modello \textbf{Publish/Subscribe (Pub/Sub)} disaccoppia produttori (\textbf{Publisher}) e consumatori (\textbf{Subscriber}) tramite un \textbf{Message Broker} centrale (Figura~\ref{fig:nodered_mqtt_pubsub_it}), garantendo tre forme di disaccoppiamento:
+\begin{itemize}
+    \item \textbf{Disaccoppiamento Spaziale}: publisher e subscriber non devono conoscere i rispettivi indirizzi IP o porte.
+    \item \textbf{Disaccoppiamento Temporale}: non è necessario che produttori e consumatori siano online nello stesso istante (con sessioni persistenti o messaggi retained).
+    \item \textbf{Disaccoppiamento di Sincronizzazione}: il publisher non resta bloccato in attesa che il subscriber elabori il messaggio.
+\end{itemize}
+
+La comunicazione diventa \textit{data-centric} anziché \textit{address-centric}: i messaggi sono instradati mediante \textbf{topic gerarchici} (es. \texttt{iot/building21/temperature}). I subscriber possono usare wildcard MQTT: \texttt{+} sostituisce un singolo livello (es. \texttt{iot/+/temperature}), mentre \texttt{\#} sostituisce tutti i livelli successivi (es. \texttt{iot/building21/\#}). Il compromesso architetturale è che il broker rappresenta un punto centrale di coordinamento (possibile collo di bottiglia o single point of failure se non replicato).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_pubsub.png}
+\caption{Architettura Publish/Subscribe con broker centrale a disaccoppiare produttori e consumatori.}
+\label{fig:nodered_mqtt_pubsub_it}
+\end{figure}
+
+\subsection{Protocollo MQTT e Livelli di Quality of Service (QoS)}
+\textbf{MQTT} (\textit{Message Queuing Telemetry Transport}) è un protocollo Pub/Sub leggero su TCP, agnostico rispetto al formato del payload, integrato in Node-RED tramite i nodi \texttt{mqtt in} e \texttt{mqtt out} (Figura~\ref{fig:nodered_mqtt_example_it}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_example.png}
+\caption{Pubblicazione e sottoscrizione su topic tramite i nodi \texttt{mqtt out} e \texttt{mqtt in}.}
+\label{fig:nodered_mqtt_example_it}
+\end{figure}
+
+MQTT definisce tre livelli di \textbf{Quality of Service (QoS)} tra client e broker (Figura~\ref{fig:nodered_mqtt_qos_it}):
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_qos.png}
+\caption{Protocolli di handshake MQTT QoS: QoS 0 (at-most-once), QoS 1 (at-least-once) e QoS 2 (exactly-once).}
+\label{fig:nodered_mqtt_qos_it}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Trade-off dei livelli di Quality of Service (QoS) in MQTT.}
+\label{tab:mqtt_qos_it}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{2.1cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{QoS} & \textbf{Garanzia} & \textbf{Messaggi di Controllo} & \textbf{Latenza} & \textbf{Comportamento ai Guasti e Duplicati} \\
+\midrule
+\textbf{0} & At-most-once & 1 (\texttt{PUBLISH}) & Minima & Fire-and-forget; messaggio perso se la connessione TCP cade. \\
+\textbf{1} & At-least-once & 2 (\texttt{PUBLISH}, \texttt{PUBACK}) & Media & Ritrasmette finché non riceve \texttt{PUBACK}; possibili duplicati se l'ACK va perso. \\
+\textbf{2} & Exactly-once & 4 (\texttt{PUBLISH}, \texttt{PUBREC}, \texttt{PUBREL}, \texttt{PUBCOMP}) & Massima & Handshake a 4 vie: nessuna perdita e nessun duplicato, ma massimo overhead. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Funzionalità aggiuntive importanti sono le \textbf{Sessioni Persistenti} (\texttt{cleanSession = false}, il broker accoda i messaggi QoS 1/2 mentre il subscriber è offline), i \textbf{Retained Messages} (il broker conserva l'ultimo messaggio di un topic per consegnarlo subito ai nuovi subscriber) e il \textbf{Last Will and Testament (LWT)} (messaggio pubblicato automaticamente dal broker in caso di disconnessione anomala di un client).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_sensor_community.png}
+\caption{Payload JSON reale proveniente dal feed MQTT di monitoraggio ambientale \textit{Sensor.Community}.}
+\label{fig:nodered_sensor_comm_it}
+\end{figure}
+
+\section{Domande di Ripasso e Soluzioni Evaluation Lab (Politecnico di Milano)}
+
+\subsection{Domande Analitiche di Ripasso}
+\begin{enumerate}
+    \item \textbf{Blocco dell'Event Loop}: Perché bisogna evitare cicli sincroni pesanti in un nodo \texttt{function}?
+    \textit{Risposta}: Perché Node-RED gira sul singolo thread dell'event loop di Node.js; un calcolo sincrono bloccante ferma tutti i flow, i timer e l'I/O di rete dell'intera istanza.
+    \item \textbf{Context Scope vs. File}: Quando conviene usare \texttt{flow.get/set} rispetto ai nodi \texttt{file}?
+    \textit{Risposta}: Quando serve condividere stato aggiornato di frequente tra nodi dello stesso tab senza pagare la latenza dell'I/O su disco ad ogni messaggio.
+    \item \textbf{Scelta del QoS MQTT}: Un sensore a batteria invia la temperatura ogni 5 secondi. Quale QoS è più indicato?
+    \textit{Risposta}: QoS 0 (o QoS 1 se serve conferma); il QoS 2 introduce 4 messaggi di controllo per ogni invio, con latenza e consumo energetico eccessivi per misure periodiche frequenti.
+\end{enumerate}
+
+\subsection{Pattern Chiave da Lab 1 e Lab 2}
+\begin{itemize}
+    \item \textbf{Lab 1 — Media Mobile con Contesto (\texttt{ex3-flow1.json})}: Un nodo \texttt{function} salva le ultime letture di temperatura e umidità in \texttt{context} e pubblica la media in \texttt{global}, permettendo ad altri tab di stampare la media ogni 2 minuti e generare allarmi sopra i $10^\circ\text{C}$ senza usare file.
+    \item \textbf{Lab 2 — Bot Telegram (\texttt{exercise5-2.json})}: Quando si risponde a un messaggio in ingresso da \texttt{node-red-contrib-chatbot} riutilizzando lo stesso oggetto \texttt{msg}, occorre ripulire i metadati di ricezione (\texttt{delete msg.ts; delete msg.transport; msg.payload.inbound = false; msg.payload.fallback = null;}) oppure passare da un nodo \texttt{chatbot-message} (Text) affinché il nodo Telegram Sender lo tratti come risposta in uscita.
+\end{itemize}
+
+\subsection{Evaluation Lab 2023: Bot Telegram con OpenWeather}
+
+\paragraph{Testo del Problema.}
+Realizzare un bot Telegram in Node-RED capace di rispondere a due query sui dati di previsione OpenWeather (a 5 giorni con passo di 3 ore) per \textbf{Milano} o \textbf{Roma} a \textbf{1 giorno} o \textbf{2 giorni}: (i) descrizione meteo (\texttt{payload[x].weather[0].description}), e (ii) velocità prevista del vento (\texttt{payload[x].wind.speed}). Per ogni query, il bot deve indicare se la previsione è cambiata rispetto all'ultima volta che è stata chiesta la stessa informazione (indipendentemente dall'utente). Ogni minuto, il bot deve salvare su file locale \texttt{log.txt} il numero di query servite per ciascun tipo nell'ultimo minuto.
+
+\paragraph{Soluzione Architetturale.}
+La soluzione (\texttt{flows.json}, Gruppo 29) si articola in due flow paralleli nello stesso tab:
+\begin{enumerate}
+    \item \textbf{Flow di Risposta alle Query}:
+    \texttt{Telegram Receiver} $\to$ \texttt{Parser} (nodo \texttt{function} a 3 uscite che valida \texttt{[milan|rome] [forecast|wind] [1 day|2 days]} e instrada verso OpenWeather Milano, OpenWeather Roma o messaggio di errore) $\to$ \texttt{OpenWeather} (modalità forecast) $\to$ \texttt{Filter} (estrae \texttt{payload[8]} per +24h o \texttt{payload[16]} per +48h, incrementa i contatori in \texttt{flow} e confronta il risultato con \texttt{context} indicizzato per \texttt{type\_city\_dt}) $\to$ \texttt{Output} (nodo Text) $\to$ \texttt{Telegram Sender}.
+    \item \textbf{Flow di Logging Periodico}:
+    \texttt{Inject} (ogni 60s) $\to$ \texttt{Reset \& format log} (legge \texttt{flow.get("windspeed")} e \texttt{flow.get("forecast")}, formatta \texttt{msg.payload}, azzera entrambi i contatori) $\to$ \texttt{Write log.txt} (nodo \texttt{file} con \texttt{overwriteFile = "true"}).
+\end{enumerate}
+
+\begin{lstlisting}[language=Java, caption={Evaluation Lab 2023 — Nodo Parser (instradamento su 3 uscite).}]
+let parameters = msg.payload.content.toLowerCase().split(" ");
+if (parameters.length === 4) {
+    if ((parameters[2] === "1" && parameters[3] === "day") ||
+        (parameters[2] === "2" && parameters[3] === "days")) {
+        if (parameters[1] === "wind" || parameters[1] === "forecast") {
+            if (parameters[0] === "milan") {
+                return [msg, null, null]; // Uscita 1 -> OpenWeather Milano
+            } else if (parameters[0] === "rome") {
+                return [null, msg, null]; // Uscita 2 -> OpenWeather Roma
+            }
+        }
+    }
+}
+return [null, null, msg]; // Uscita 3 -> Messaggio di errore
+\end{lstlisting}
+
+\begin{lstlisting}[language=Java, caption={Evaluation Lab 2023 — Nodo Filter (estrazione, contatori flow e rilevamento variazioni).}]
+let time, day, type, result;
+let changed = "";
+
+if (msg.originalMessage.text.toLowerCase().indexOf("1 day") !== -1) {
+    day = "tomorrow";
+    time = msg.payload[8];   // 8 * 3h = 24h
+} else if (msg.originalMessage.text.toLowerCase().indexOf("2 days") !== -1) {
+    day = "in two days";
+    time = msg.payload[16];  // 16 * 3h = 48h
+}
+
+if (msg.originalMessage.text.toLowerCase().indexOf("wind") !== -1) {
+    type = "windspeed";
+    result = time.wind.speed;
+} else if (msg.originalMessage.text.toLowerCase().indexOf("forecast") !== -1) {
+    type = "forecast";
+    result = time.weather[0].description;
+}
+
+// Aggiorna contatore per minuto in Flow Context
+if (!flow.get(type)) {
+    flow.set(type, 0);
+}
+flow.set(type, flow.get(type) + 1);
+
+// Verifica se la previsione e' cambiata rispetto all'ultima richiesta identica
+let context_key = type + "_" + msg.location.city + "_" + time.dt;
+if (context.get(context_key) && context.get(context_key) !== result) {
+    changed = "It changed since the last time I was asked!";
+} else if (context.get(context_key)) {
+    changed = "It is the same as the last time I was asked!";
+}
+context.set(context_key, result);
+
+msg.day = day;
+msg.type = type;
+msg.result = result;
+msg.changed = changed;
+return msg;
+\end{lstlisting}

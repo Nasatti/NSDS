@@ -1,0 +1,201 @@
+Hello everyone and welcome to the third
+lecture on MPI.
+In this lecture, we discuss primitives
+for collective communication.
+Collective communication refers to a set
+of procedures that allow a group of
+processes to collaborate and achieve a
+common goal. For example, a computer
+simulation.
+We focus on two types of procedures
+for synchronization and we see barrier
+synchronization
+and for communication we see broadcast,
+reduce, gather and scatter.
+Please refer to the hands-on videos for
+concrete examples on
+the code that uses these primitives.
+At the end of this lecture, I will
+propose some exercises that you can try
+to do to
+experiment with collective communication
+primitives.
+Barrier synchronization is the main
+primitive for synchronization in MPI.
+Remember that in a typical MPI program,
+all the processes
+do the same thing proceeding parallel.
+In this context, the barrier is a point
+in the code that all processes need to
+reach before any of them is allowed to
+proceed.
+It is invoked using MPI barrier
+and passing a communicator.
+All the processes on that communicator
+will synchronize.
+For instance, in the figure, process P1
+first
+reached the barrier
+and then it needs to wait.
+Then also P2 reaches the barrier and it
+also waits.
+Once
+all the processes reach the barrier,
+then they are all allowed to proceed.
+We can use this primitive to make sure
+that all processes have executed a of
+code before allowing them to move on.
+For instance, we need that all processes
+computed some values before the program
+can safely continue.
+Broadcast allow a process called the
+root process
+to distribute the same data to all other
+processes within the communicator.
+Broadcast is invoked by all processes in
+the communicator, the last parameter in
+the call.
+The sender, the root node is specified
+as the second last parameter of the call
+that is the rank of the root node inside
+the communicator.
+For the root process, the first
+parameter, data
+is the pointer to the data to send.
+For any receiver process, data is the
+pointer to the location in memory where
+data needs to be stored.
+Count and data type have the usual
+meaning. For instance, count of 10
+and the data type MPI int
+means that we are sending 10 integers.
+MPI reduce performs a reduction
+operation.
+Also in this case, there is a root
+process that stores the results of the
+computation.
+All processes including the root
+provide
+an array of elements referenced by the
+send data pointer.
+The receive data pointer is used in the
+root node to identify the memory
+location to store the results.
+The reduction function is executed for
+each position in the input arrays.
+For instance, in the figure, we have a
+input arrays of length two and
+containing integers.
+Um, the selected reduction function is a
+sum.
+So, in the end of the computation, the
+root node, which is node zero in this
+case,
+will have the sum of all integers in
+each and every position.
+In the first position, in blue, the
+first position of the array, the final
+result is seven, which is look at the
+blue elements, one plus two plus one
+plus three. The sum is seven.
+In the second position of the array, in
+green,
+the final result is nine, which is two
+plus three plus three plus one, all
+green elements, all elements in position
+two.
+Finally, there is also a normal reduce
+procedure if you want to um store the
+results in each and every node, in each
+and every process, and not only in the
+root.
+MPI provides a set of standard
+operators, including the ones in this
+table, um max, min, sum, product,
+logical and, logical or, and so on.
+Uh, those are pretty obvious.
+Um, it is also possible uh to register
+your custom user-defined function using
+the MPI op create procedure.
+And then the operation can be used for
+uh reduction.
+Scatter uh distributes data from a root
+process to all processes, including the
+root.
+The semantics of the parameters uh is
+similar to the other procedures that we
+have already discussed.
+Um, the root process sends the data
+pointed by send data
+assigning send count elements to each
+process. Okay? So, that's not the length
+of the original array, but the number of
+elements uh that each um receiver
+receives.
+Then receiver processes fill the memory
+pointed by receive data with the data
+coming from the root node,
+from the root process.
+Gather
+is the opposite of scatter.
+Each process sends a portion of data to
+the root process
+which collects all contributions into a
+single memory location.
+Processes send a portion of data pointed
+by send data
+whereas the root process stores the
+results in
+receive data.
+So we said that
+communicators define the scope of
+communication.
+Indeed, every procedure we have seen so
+far takes an input a communicator.
+So far we always consider all processes,
+the communicator of all processes which
+is identified by the MPI comm world
+communicator, the world, all the
+processes.
+MPI allows creating new communicators
+using a set of primitives that start
+from existing communicators and combines
+them, split, merge,
+the typical set operations.
+We will not enter the details of these
+primitives but you can refer to the
+official documentation.
+As for previous lectures, I suggest that
+you experiment with MPI using the
+examples discussed in the hands-on
+videos and shared with you in a
+repository.
+For collective communication I propose
+two exercises.
+In the first exercise you have to write
+a program that computes the average
+value for a large set of numbers.
+Process P0 scatters the array,
+so the set of numbers.
+Each process computes the average on its
+part of the array. So that is a partial
+solution.
+Uh then process P0 gathers
+all these partial solutions or these
+partial results and computes the final
+average.
+For the second exercise, you have to
+write a program that filters large
+arrays of numbers.
+Uh there is a one process, process P0
+that broadcasts a number n.
+Each process creates
+an array and fills the array with random
+numbers.
+Then each process filters the created
+array retaining only numbers that are
+multiples of n.
+And finally uh process P0 receives the
+results from all other processes,
+stores them in one array and prints
+them.

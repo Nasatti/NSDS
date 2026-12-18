@@ -1,0 +1,176 @@
+\chapter{Distributed Event Streaming and Apache Kafka}
+
+\section{Event-Based Communication and Microservices Architecture}
+
+\subsection{The Event-Based Architectural Style and Three Decoupling Properties}
+In large-scale distributed systems, asynchronous event-driven interaction underpins the \textbf{Event-Based} architectural style. Components interact exclusively by exchanging messages representing \textbf{events} (for example, a security camera emitting an event whenever someone enters a room, consumed asynchronously by a monitoring dashboard). Components assume two non-exclusive roles: \textbf{Producers / Publishers} that emit event notifications, and \textbf{Consumers / Subscribers} that subscribe to topics of interest.
+
+Because communication is mediated by an external middleware such as \textbf{Apache Kafka}, systems achieve three fundamental forms of decoupling:
+\begin{enumerate}
+    \item \textbf{Space Decoupling}: Producers and consumers do not know each other's identities or network addresses; new components can be added dynamically without reconfiguring existing services.
+    \item \textbf{Synchronization Decoupling}: Producers do not block waiting for consumers to process events, and consumers receive notifications asynchronously, enabling independent scaling.
+    \item \textbf{Time Decoupling}: Because Kafka persistently stores events on durable storage, producers and consumers need not be connected simultaneously; an offline consumer can reconnect later and retrieve missed events.
+\end{enumerate}
+
+\subsection{Case Study: Migrating Microservices from Synchronous RPC to Events}
+Consider an e-commerce backend decomposed into independent microservices maintaining private local databases (\textit{Orders Service}, \textit{Shipping Service}, and \textit{Customer Service}):
+\begin{enumerate}
+    \item \textbf{Commands} (operations mutating target state, e.g., \textit{Orders} instructing \textit{Shipping}): Rather than invoking a synchronous RPC, \textit{Orders} appends an event to an \texttt{orders} topic. \textit{Shipping} consumes from this log independently; even if \textit{Shipping} goes offline for maintenance, \textit{Orders} continues operating seamlessly, and new analytics services can later attach to the same log without modifying upstream services.
+    \item \textbf{Queries} (read-only interactions, e.g., \textit{Shipping} fetching customer addresses from \textit{Customer}): Synchronous HTTP/RPC queries create latency dependencies and cascading failures. Event-based design \textbf{reverses this interaction}: whenever customer details change, the \textit{Customer Service} publishes state updates to a \texttt{customer-updates} topic, and the \textit{Shipping Service} updates a \textbf{local replicated view} asynchronously.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_02/deck1_slide_18.png}
+\caption{Microservices case study: final decoupled architecture with the \texttt{Order} topic and local replicated view fed via \texttt{Customer updates}.}
+\label{fig:kafka_microservices_en}
+\end{figure}
+
+This pattern explicitly trades strong immediate consistency (accepting temporary inconsistency while update events are in flight) for autonomy, lower latency, and full decoupling.
+
+\subsection{Event Sourcing and CQRS}
+\begin{itemize}
+    \item \textbf{Event Sourcing}: Events rather than mutable database rows serve as the primary \textit{source of truth} (``turning the database inside out''). Lost local state can always be reconstructed by replaying historical events from Kafka.
+    \item \textbf{CQRS (Command Query Responsibility Segregation)}: Separates the write path (commands producing events) from the read path (queries served from local materialized views updated asynchronously).
+\end{itemize}
+
+---
+
+\section{Internal Architecture, Data Model, and Performance Design}
+
+\subsection{Brokers, Binary TCP Protocol, Topics, and Partitions}
+A Kafka cluster runs across multiple \textbf{Brokers}. Client-broker interaction relies on a language-independent binary TCP protocol where keys and values are stored as raw \texttt{byte[]} arrays, delegating serialization/deserialization to client libraries.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck2_slide_4.png}
+\caption{High-level view of a Kafka cluster with multiple brokers, producers, and consumers.}
+\label{fig:kafka_cluster_en}
+\end{figure}
+
+Messages are grouped logically into \textbf{Topics} and sharded across \textbf{Partitions}. Each partition is a totally ordered, immutable, append-only log indexed by monotonically increasing integer \textbf{Offsets} ($0, 1, 2, \dots$). Messages carrying the same key are guaranteed to map to the same partition via hashing ($\text{hash}(\text{key}) \bmod P$), preserving strict per-key FIFO ordering; custom partitioners enable semantic partitioning and data locality.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.70\textwidth]{img/chapter_02/deck2_slide_12.png}
+\caption{Anatomy of a Kafka Topic organized into three append-only partitions with monotonically increasing offsets.}
+\label{fig:kafka_topic_partitions_en}
+\end{figure}
+
+\subsection{Replication for Fault Tolerance and KRaft Coordination}
+Each topic can replicate partitions across $N$ brokers:
+\begin{quote}
+\textbf{Replication in Kafka is strictly for fault tolerance, NOT for read scaling.}
+\end{quote}
+Every partition has exactly \textbf{1 Leader replica} and $N-1$ \textbf{Follower replicas}. All client write and read requests go exclusively to the Leader, while Followers passively mirror the log to tolerate up to $N-1$ simultaneous broker failures. While pre-4.x Kafka relied on external \textbf{Apache ZooKeeper} for cluster membership, topic metadata, and leader election, modern \textbf{Kafka 4.x} replaces ZooKeeper completely with \textbf{KRaft (Kafka Raft Metadata Mode)} via an internal replicated metadata log (\texttt{\_\_cluster\_metadata}).
+
+\subsection{Design Choices Behind High Performance}
+Kafka surpasses legacy in-memory queues in both functionality (long-term retention, multi-consumer replay) and throughput via three core choices:
+\begin{enumerate}
+    \item \textbf{Pull Model \& Client-Managed Offsets}: Brokers store zero per-consumer state; consumers track their own offsets (persisted by default in \texttt{\_\_consumer\_offsets}) and pull data at their own pace without overwhelming brokers or slowing producers.
+    \item \textbf{Sequential Disk I/O \& OS Page Cache}: Sequential append-only writes avoid random disk seeks, while keeping data out of the JVM heap eliminates GC overhead and leaves physical RAM free for the OS \textbf{Page Cache}, where hot recent events reside.
+    \item \textbf{Zero-Copy (\texttt{sendfile})}: Transfers byte streams directly from OS Page Cache to the network card (NIC), making network bandwidth—not Kafka—the practical throughput bottleneck.
+\end{enumerate}
+
+---
+
+\section{Consumer Groups and Scaling Semantics}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{img/chapter_02/deck2_slide_15.png}
+\caption{Independent consumers reading from the same partition while maintaining separate offsets.}
+\label{fig:kafka_consumer_offsets_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck2_slide_19.png}
+\caption{Consumer Group semantics: distinct groups (A and B) each receive all partitions, split across members within the group.}
+\label{fig:kafka_consumer_groups_en}
+\end{figure}
+
+Within a single Consumer Group (\texttt{group.id}), each partition maps to at most one consumer process, bounding active parallelism by $|\text{Partitions}|$. Across distinct Consumer Groups, each logical consumer receives all topic messages independently.
+
+---
+
+\section{Java APIs: Producer, Consumer, and Topic Administration}
+Kafka's Java clients configure \texttt{bootstrap.servers}, serializers/deserializers, \texttt{acks} (\texttt{0}, \texttt{1}, \texttt{all}), \texttt{group.id}, \texttt{auto.offset.reset} (\texttt{earliest} vs \texttt{latest}), and offset commit behavior (\texttt{enable.auto.commit=true} vs manual \texttt{commitSync()}/\texttt{commitAsync()}). Programmatic topic provisioning with multiple partitions is handled via \texttt{Admin.create(props).createTopics(...)}.
+
+\begin{lstlisting}[language=Java, caption={Manual-commit Consumer polling pattern}]
+props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+    consumer.subscribe(Collections.singletonList("topicA"));
+    int count = 0;
+    while (true) {
+        ConsumerRecords<String, String> records = consumer.poll(Duration.ofMinutes(5));
+        for (ConsumerRecord<String, String> rec : records) {
+            process(rec);
+            if (++count % 100 == 0) consumer.commitSync();
+        }
+    }
+}
+\end{lstlisting}
+
+---
+
+\section{Delivery Semantics, Transactions, and Log Compaction}
+
+\subsection{At-Most-Once, At-Least-Once, and Practical Exactly-Once (EOS)}
+While general end-to-end Exactly-Once delivery under arbitrary failures reduces to Distributed Consensus (theoretically impossible in asynchronous faulty networks), Kafka achieves \textbf{practical Exactly-Once Semantics} in two steps under the assumption that \textbf{all processing outputs and side effects remain inside Kafka topics}:
+\begin{enumerate}
+    \item \textbf{Producer $\to$ Broker (Idempotence)}: With \texttt{enable.idempotence=true}, producers attach monotonically increasing sequence numbers per $(PID, Partition)$, allowing brokers to detect and discard duplicate retries.
+    \item \textbf{Broker $\to$ Consumer $\to$ Output (Atomic Transactions)}: Because advancing a consumer offset writes to \texttt{\_\_consumer\_offsets}, a Read-Process-Write pipeline (\texttt{AtomicForward}) executes output writes (\texttt{send}) and offset updates (\texttt{sendOffsetsToTransaction}) inside a single atomic transaction coordinated on \texttt{\_\_transaction\_state}, while downstream consumers configure \texttt{isolation.level=read\_committed} (ignoring aborted or uncommitted transactions, unlike \texttt{read\_uncommitted}).
+\end{enumerate}
+
+\begin{lstlisting}[language=Java, caption={Transactional AtomicForward (End-to-End Exactly-Once)}]
+producer.initTransactions();
+while (true) {
+    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(200));
+    if (!records.isEmpty()) {
+        try {
+            producer.beginTransaction();
+            Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+            for (ConsumerRecord<String, String> r : records) {
+                producer.send(new ProducerRecord<>("topicB", r.key(), r.value()));
+                offsets.put(new TopicPartition(r.topic(), r.partition()),
+                            new OffsetAndMetadata(r.offset() + 1));
+            }
+            producer.sendOffsetsToTransaction(offsets, consumer.groupMetadata());
+            producer.commitTransaction();
+        } catch (KafkaException e) {
+            producer.abortTransaction();
+        }
+    }
+}
+\end{lstlisting}
+
+\subsection{Log Compaction}
+For workloads with \textbf{update semantics} (where newer records supersede earlier records for the same key), \textbf{Log Compaction} splits the log into an untouched active \textbf{Head Log} and a periodically compacted \textbf{Tail Log}, retaining at least the latest value per key (with \texttt{null} values acting as deletion tombstones).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck3_slide_14.png}
+\caption{Log Compaction: superseded records are removed while preserving the latest value per key and original offsets.}
+\label{fig:kafka_log_compaction_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck3_slide_15.png}
+\caption{Physical log layout during compaction: periodically compacted \textit{Log Tail} vs active \textit{Log Head}.}
+\label{fig:kafka_log_compaction_headtail_en}
+\end{figure}
+
+---
+
+\section{Review Questions}
+\begin{enumerate}
+    \item \textbf{What three decoupling properties does an event-based system provide, and what trade-off arises when inverting RPC queries into local replicated views?} \\
+    Space, synchronization, and time decoupling. Replacing synchronous queries with local views fed by change-event topics trades immediate consistency (introducing temporary inconsistency) for performance, autonomy, and fault isolation.
+    \item \textbf{Do Follower replicas serve Consumer read traffic in Kafka?} \\
+    No. Replication exists solely for fault tolerance ($N$ replicas tolerate $N-1$ broker failures); all client reads and writes target the Leader replica.
+    \item \textbf{Why does end-to-end Exactly-Once require side effects to stay inside Kafka?} \\
+    Kafka cannot atomically roll back external databases or local memory; because consumer offset updates themselves write to \texttt{\_\_consumer\_offsets}, both output topic writes and offset commits execute atomically inside one Kafka transaction, filtered downstream via \texttt{isolation.level=read\_committed}.
+\end{enumerate}

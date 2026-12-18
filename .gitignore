@@ -4,13 +4,21 @@
 GEMINI.md
 .agents/
 .gemini/
+.vscode/
+**/.vscode/
 Istruzioni.txt
+**/istruzioni.txt
+**/istruzioni_*.txt
 ultimo_aggiornamento.txt
 Info_corso.txt
 requisiti.txt
 **/transcripts/
 **/deck_*_text.txt
 1_Akka/code/.git/
+2_Kafka/code/.git/
+4_spark/code/.git/
+5_MPI/Code/tutorial/.git/
+2_Kafka/*.bat
 
 # ==========================================
 # Java, Maven & Eclipse Artifacts

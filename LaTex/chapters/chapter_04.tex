@@ -1,0 +1,392 @@
+\chapter{Distributed Data Processing with Apache Spark}
+
+\section{Big Data Processing and the Dataflow Programming Model}
+
+\subsection{Motivation, Design Goals, and the Dataflow Abstraction}
+Large-scale data analytics platforms extract knowledge from massive datasets (for example, analyzing user interaction logs to build behavioral profiles and customize advertisements). Pioneered in the early 2000s by \textbf{Google MapReduce}, these systems target two primary design goals:
+\begin{enumerate}
+    \item \textbf{Commodity Cluster Execution}: computations run on general-purpose, shared cluster computing infrastructures rather than specialized supercomputers.
+    \item \textbf{Simple Declarative API}: developers focus on the logic applied to individual data elements, while the runtime transparently handles \textit{data distribution}, \textit{task scheduling}, \textit{synchronization}, \textit{fault tolerance}, and \textit{stragglers} (slow nodes).
+\end{enumerate}
+
+To achieve this decoupling, distributed batch and stream engines adopt the \textbf{Dataflow Programming Model}, where a computation is expressed as a directed graph: \textbf{vertices} represent stateless or stateful operators, and \textbf{edges} represent data streams flowing between them. Because operators share no mutable memory, no inter-operator locking is required. This structure simultaneously unlocks two orthogonal forms of parallelism:
+\begin{itemize}
+    \item \textbf{Task Parallelism}: distinct operators (e.g., $A \to B \to C$) execute concurrently on different stages of the pipeline.
+    \item \textbf{Data Parallelism}: the runtime deploys multiple instances of each operator (e.g., $A_1, A_2, A_3$), each processing a distinct partition of the input dataset in parallel.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_04/deck1_slide_4.png}
+\caption{Dataflow programming model: task parallelism ($A \to B \to C$) and data parallelism ($A_1\dots A_3, B_1\dots B_3, C_1\dots C_3$).}
+\label{fig:spark_dataflow_en}
+\end{figure}
+
+\subsection{MapReduce Execution and Its Limitations}
+In the canonical \textit{WordCount} example, a MapReduce computation proceeds in two fixed stages:
+\begin{enumerate}
+    \item \textbf{Map Stage}: independent \textit{Mappers} ($M_1, M_2, M_3$) read input documents from a distributed filesystem and emit intermediate key-value pairs $\langle \text{word}, 1 \rangle$.
+    \item \textbf{Shuffle and Reduce Stage}: the framework partitions intermediate pairs by key (e.g., $[A\text{--}G] \to R_1$, $[H\text{--}O] \to R_2$, $[P\text{--}Z] \to R_3$), guaranteeing that all occurrences of the same word reach the same \textit{Reducer}, which aggregates them into the final counts.
+\end{enumerate}
+
+A scheduler places Reduce tasks exploiting \textbf{data locality} (as close as possible to their input partitions, ideally on the same physical host to read from local disk). Because operators are independent and stateless, failures or stragglers are handled simply by re-executing the affected tasks deterministically. However, classical MapReduce suffers from two major limitations: (i) computations are strictly restricted to two stages (\textit{Map} and \textit{Reduce}), forcing multi-stage or iterative algorithms into manual chains of separate jobs, and (ii) every intermediate result must be materialized to disk on the distributed filesystem, incurring severe I/O overhead.
+
+---
+
+\section{Apache Spark Core: RDDs, Architecture, and Execution Model}
+
+\subsection{Unified Engine and Resilient Distributed Datasets (RDDs)}
+\textbf{Apache Spark} is a unified analytics engine for large-scale data processing that generalizes MapReduce in two ways:
+\begin{itemize}
+    \item \textbf{Expressiveness}: computations form arbitrary \textbf{Directed Acyclic Graphs (DAGs)} of operators rather than two-stage pipelines, enabling complex multi-stage workflows and driver-controlled iterative algorithms.
+    \item \textbf{Efficiency}: intermediate datasets can be cached in \textbf{main memory} across worker nodes, avoiding repeated disk serialization between stages or iterations.
+\end{itemize}
+
+Spark's foundational abstraction is the \textbf{Resilient Distributed Dataset (RDD)}: an immutable, fault-tolerant collection of elements partitioned across cluster nodes and processed in parallel. A Spark driver program accesses the cluster through a single active \texttt{JavaSparkContext} per JVM (configured via \texttt{SparkConf} with an application name and a master URL, such as \texttt{local[n]} for multi-threaded local debugging or \texttt{spark://host:7077} for cluster execution). RDDs can be initialized from driver-side collections (\texttt{sc.parallelize(data)}) or external sources (\texttt{sc.textFile("...")}, HDFS, Kafka, DBMSs).
+
+\subsection{Transformations, Actions, Lazy Evaluation, and Caching}
+RDDs expose two classes of operations:
+\begin{itemize}
+    \item \textbf{Transformations} (e.g., \texttt{map}, \texttt{flatMap}, \texttt{filter}, \texttt{mapToPair}, \texttt{reduceByKey}): derive a new RDD from an existing one. All transformations are \textbf{lazy}---invoking them only records the computation graph without executing any work.
+    \item \textbf{Actions} (e.g., \texttt{collect}, \texttt{reduce}, \texttt{sum}, \texttt{count}): trigger actual execution and return a result to the driver program (blocking until completion).
+\end{itemize}
+
+\begin{lstlisting}[language=Java, caption={Batch WordCount using the core Spark RDD API}]
+SparkConf conf = new SparkConf().setMaster("local[8]").setAppName("WordCount");
+JavaSparkContext sc = new JavaSparkContext(conf);
+
+JavaRDD<String> lines = sc.textFile("files/wordcount/in.txt");
+// Lazy transformations: no computation runs yet
+JavaRDD<String> words = lines.flatMap(l -> Arrays.asList(l.split(" ")).iterator());
+JavaPairRDD<String, Integer> pairs = words.mapToPair(w -> new Tuple2<>(w, 1));
+JavaPairRDD<String, Integer> counts = pairs.reduceByKey((a, b) -> a + b);
+
+// Action: triggers DAG compilation and distributed execution
+System.out.println(counts.collect());
+sc.close();
+\end{lstlisting}
+
+By default, an RDD is \textbf{recomputed from scratch} every time an action depends on it. If an RDD is reused across multiple actions or loop iterations, invoking \texttt{rdd.cache()} (or \texttt{rdd.persist(StorageLevel)}) retains its partitions in worker memory (or disk, serialized or deserialized), evicted under an \textit{LRU} policy when memory fills; \texttt{rdd.unpersist()} explicitly frees resources when an intermediate RDD is no longer needed.
+
+\subsection{Execution Model: Jobs, Stages, Tasks, and Lineage}
+Whenever the driver encounters an action, Spark creates a new \textbf{Job} and compiles its logical DAG into a physical execution plan:
+\begin{enumerate}
+    \item \textbf{DAG Construction}: the \texttt{SparkContext} traces the operator dependencies back to the input sources.
+    \item \textbf{Stage Splitting}: the DAG is partitioned into \textbf{Stages} at \textbf{shuffle boundaries}. Operations that preserve partitioning (e.g., \texttt{map} followed by \texttt{filter}) are pipelined into the same stage; operations requiring data repartitioning across keys (e.g., \texttt{reduceByKey}) introduce a stage boundary.
+    \item \textbf{Task Scheduling}: each stage is split into \textbf{Tasks}---one task per RDD partition---which represent the unit of scheduling. The Master / Cluster Manager schedules tasks onto \textbf{Worker} executors exploiting \textbf{data locality}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_04/deck1_slide_29.png}
+\caption{Spark execution model: from Driver DAG to physical execution plan split into Stages and Tasks.}
+\label{fig:spark_exec_model_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_04/deck1_slide_30.png}
+\caption{Spark cluster architecture: Master (Driver Program / SparkContext), Cluster Manager, and Worker Nodes with Executors and Cache.}
+\label{fig:spark_arch_en}
+\end{figure}
+
+\textbf{Lineage-Based Fault Tolerance}: Spark does not replicate intermediate RDDs across the network by default. Instead, each RDD records its \textbf{lineage} (the sequence of transformations from its parent RDDs). If a worker fails and loses a partition, Spark recursively recomputes \textit{only the lost partition(s)} from the nearest available ancestor (in the worst case, from the original input source).
+
+\subsection{Iterative Computations and Memory Management}
+Because Spark jobs are strictly \textit{acyclic} DAGs, Spark has no native loop operator. Iterative algorithms are implemented as a sequential loop in the \textbf{driver program}, spawning a new Spark job at each iteration via an action (e.g., \texttt{sum()}). Without caching, iteration $k$ recomputes all $k$ preceding transformations from the input file ($O(k^2)$ work across $k$ iterations). Calling \texttt{cache()} on the updated RDD---and \texttt{unpersist()} on the previous iteration's RDD after the action completes---reduces per-iteration work to a single pass while keeping memory bounded:
+
+\begin{lstlisting}[language=Java, caption={Driver-side iterative loop with explicit cache and unpersist}]
+JavaRDD<Tuple2<Double, Double>> investments = ...;
+investments.cache();
+double sum = investments.mapToDouble(a -> a._1).sum();
+
+while (sum < threshold) {
+    JavaRDD<Tuple2<Double, Double>> oldInvestments = investments;
+    investments = investments.map(i -> new Tuple2<>(i._1 * (1 + i._2), i._2));
+    investments.cache();                 // Persist latest iteration
+    sum = investments.mapToDouble(a -> a._1).sum(); // Action triggers job
+    oldInvestments.unpersist();          // Free previous iteration
+}
+\end{lstlisting}
+
+---
+
+\section{Structured Data Processing: Spark SQL, DataFrames, and Datasets}
+
+\subsection{Schema-Aware Processing and API Trade-offs}
+\textbf{Spark SQL} sits on top of the Spark core engine to process \textbf{structured data}, where every element conforms to a known \textbf{schema} (column names and types). Knowing the schema and using predefined relational operators (rather than opaque Java lambdas) unlocks automatic query optimization and compact binary serialization. Spark SQL exposes three interoperable APIs compiled to the same engine via a \texttt{SparkSession}:
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of Spark SQL APIs}
+\label{tab:spark_sql_apis_en}
+\begin{tabularx}{\textwidth}{l X X X}
+\toprule
+\textbf{API} & \textbf{Abstraction} & \textbf{Strengths} & \textbf{Limitations} \\
+\midrule
+\textbf{SQL} & Declarative query strings (\texttt{spark.sql(...)}) & Maximum engine optimization; familiar SQL syntax. & Syntax and schema errors detected only at \textbf{runtime}; limited flexibility. \\
+\textbf{DataFrame} & \texttt{Dataset<Row>} with programmatic relational API & Compile-time syntax checks; full Catalyst optimization; column-name access. & Less flexible than arbitrary lambdas; untyped \texttt{Row} extraction. \\
+\textbf{Dataset} & Strongly typed \texttt{Dataset<T>} with Encoders & Compile-time type safety; supports custom lambdas; avoids full deserialization for filtering/hashing. & User-defined functions (UDFs) restrict engine-level algebraic optimizations. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The Catalyst Optimizer and Whole-Stage Code Generation}
+Every SQL query or DataFrame transformation undergoes a four-phase compilation pipeline before generating RDD tasks:
+\begin{enumerate}
+    \item \textbf{Analysis}: resolves column names and table references against the \textit{Catalog} to produce a resolved \textbf{Logical Plan}.
+    \item \textbf{Logical Optimization}: applies DBMS heuristics such as \textit{column pruning} (reading only needed columns), \textit{filter pushdown} (filtering before joins), and \textit{join reordering}.
+    \item \textbf{Physical Planning \& Cost Model}: translates the logical plan into multiple candidate \textbf{Physical Plans} (e.g., choosing between a \textit{Broadcast Hash Join} and a \textit{Sort-Merge Join}) and selects the plan minimizing an estimated cost function based on table cardinality and data distribution.
+    \item \textbf{Whole-Stage Code Generation}: compiles entire stages into simplified JVM bytecode operating on compact binary/columnar memory layouts (yielding high lossless compression when cached).
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_04/deck2_slide_18.png}
+\caption{Spark SQL Catalyst optimization pipeline: Analysis, Logical Optimization, Physical Planning with Cost Model, and Code Generation.}
+\label{fig:spark_catalyst_en}
+\end{figure}
+
+\subsection{Practical Case Study: Relational Aggregations and Outer Joins}
+The \texttt{Bank} application demonstrates schema definition (\texttt{StructType}), CSV ingestion, caching of shared intermediate DataFrames (\texttt{withdrawals}, \texttt{sumWithdrawals}), and a \texttt{left\_outer} join to detect accounts with negative balance (including accounts with withdrawals and zero deposits, where \texttt{sum(amount)} on deposits is \texttt{NULL}):
+
+\begin{lstlisting}[language=Java, caption={Spark SQL DataFrame queries in Bank.java}]
+Dataset<Row> sumWithdrawals = withdrawals
+    .groupBy("person").sum("amount").select("person", "sum(amount)");
+sumWithdrawals.cache(); // Reused in Q1 (show) and Q2 (max)
+
+long maxTotal = sumWithdrawals.agg(max("sum(amount)")).first().getLong(0);
+Dataset<Row> maxWithdrawals = sumWithdrawals
+    .filter(sumWithdrawals.col("sum(amount)").equalTo(maxTotal));
+
+Dataset<Row> negativeAccounts = totWithdrawals
+    .join(totDeposits, totDeposits.col("account").equalTo(totWithdrawals.col("account")), "left_outer")
+    .filter(totDeposits.col("sum(amount)").isNull().and(totWithdrawals.col("sum(amount)").gt(0))
+        .or(totWithdrawals.col("sum(amount)").gt(totDeposits.col("sum(amount)"))))
+    .select(totWithdrawals.col("account"));
+\end{lstlisting}
+
+---
+
+\section{Stream Processing: DStreams and Structured Streaming}
+
+\subsection{Micro-Batching vs. Continuous Processing}
+While batch processing operates on static, bounded datasets, \textbf{stream processing} continuously updates results over unbounded, dynamic data streams (e.g., sensor feeds or Kafka topics) under high-throughput and low-latency requirements. Spark implements streaming via a \textbf{micro-batch} model rather than \textit{continuous processing} (where operators are statically deployed upfront and tuples flow immediately):
+\begin{itemize}
+    \item \textbf{Pros of Micro-Batching}: dynamic scheduling adaptation over time, elastic scaling of worker resources, and seamless reuse of the batch engine's fault-tolerance and load-balancing mechanisms.
+    \item \textbf{Cons of Micro-Batching}: higher end-to-end latency, because input events must be buffered into discrete micro-batches and scheduled per batch.
+\end{itemize}
+
+\subsection{Spark Streaming (DStreams) and Stateful Operators}
+The original Spark Streaming API (\texttt{JavaStreamingContext}) introduces the \textbf{Discretized Stream (DStream)}: a continuous sequence of RDDs generated at a fixed \textit{batch interval} (e.g., \texttt{Durations.seconds(1)}). Stateless transformations (\texttt{map}, \texttt{flatMap}, \texttt{reduceByKey}) apply independently to each RDD. To maintain state across batches, DStreams provide three stateful mechanisms:
+\begin{enumerate}
+    \item \textbf{\texttt{updateStateByKey}}: maintains a persistent key-value state DStream updated per key at each batch.
+    \item \textbf{\texttt{mapWithState}}: embeds state updates directly inside a mapping transformation (requiring a checkpoint directory via \texttt{sc.checkpoint(...)} and a \texttt{Function3<Key, Optional<Val>, State<S>, Output>}), outputting only updated keys rather than the entire state table.
+    \item \textbf{Windowed Operators} (\texttt{window}, \texttt{reduceByWindow}, \texttt{countByKeyAndWindow}): evaluate computations over a sliding window defined by \textit{window length} and \textit{sliding interval}, both of which \textbf{must be multiples of the source DStream's batch interval}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_04/deck3_slide_9.png}
+\caption{Spark Streaming DStream API: transformations on a DStream translate to operations on the underlying sequence of RDDs.}
+\label{fig:spark_dstream_en}
+\end{figure}
+
+\textbf{DStream Fault Tolerance}: Spark Streaming replicates incoming stream data across worker nodes. If a failure occurs \textit{after} replication, lost RDDs are recovered from replicas via lineage; if a failure occurs \textit{before} replication, recovery requires a \textbf{replayable external source} (such as Apache Kafka) capable of re-sending unacknowledged records.
+
+\subsection{Structured Streaming: Unbounded Tables and Output Modes}
+\textbf{Structured Streaming} builds directly on the Spark SQL engine, modeling a data stream as an \textbf{unbounded table} to which new rows are continuously appended. Developers write standard batch-like DataFrame/Dataset queries, and the engine executes them \textbf{incrementally}, maintaining only the minimal intermediate state required to update results rather than re-scanning the entire history.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_04/deck3_slide_21.png}
+\caption{Structured Streaming programming model: a continuous data stream modeled as an unbounded append-only table.}
+\label{fig:spark_unbounded_table_en}
+\end{figure}
+
+A \texttt{StreamingQuery} supports three \textbf{Output Modes}:
+\begin{itemize}
+    \item \textbf{Complete}: outputs the entire result table after every trigger (useful for writing full snapshots to files).
+    \item \textbf{Append}: outputs only newly appended rows that will never change again (not valid for unbounded aggregations without watermarks).
+    \item \textbf{Update}: outputs only rows inserted or modified since the last trigger (ideal for updating external databases).
+\end{itemize}
+
+Because both static files and live streams share the \texttt{Dataset<Row>} abstraction, \textbf{stream-static joins} (e.g., enriching a live product stream with a static CSV classification table in \texttt{EventEnrichment.java}) require a single standard \texttt{.join(...)} call.
+
+\subsection{Event Time, Retraction, and Watermarks}
+In distributed clusters, nodes and external sources have unsynchronized clocks. Stream processing distinguishes:
+\begin{itemize}
+    \item \textbf{Processing Time}: the wall-clock time of the Spark worker executing the operator (non-deterministic upon replay).
+    \item \textbf{Event Time}: the timestamp embedded in each record by its originating source (deterministic across replays and independent of network/scheduling delays).
+\end{itemize}
+
+Because network latency causes events to arrive \textbf{out of order}, the engine never knows with certainty when all events up to timestamp $T$ have arrived. Structured Streaming handles this via \textbf{retraction} and \textbf{watermarks}:
+\begin{itemize}
+    \item It emits tentative window aggregates immediately and \textit{retracts/updates} past windows if late data arrives within an acceptable threshold.
+    \item \texttt{withWatermark("timestamp", "1 hour")} defines a bounded lateness threshold: Spark preserves intermediate window state until the watermark passes, after which late records older than the threshold are discarded and old state is \textbf{garbage-collected}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_04/deck3_slide_36.png}
+\caption{Event-time windowed grouped aggregation handling late out-of-order data (12:04 arriving at 12:11) via retraction and watermarks.}
+\label{fig:spark_late_data_en}
+\end{figure}
+
+\begin{lstlisting}[language=Java, caption={Event-time windowed aggregation with watermark in WindowedCount.java}]
+Dataset<Row> inputRecords = spark.readStream().format("rate")
+    .option("rowsPerSecond", 1).load();
+
+StreamingQuery query = inputRecords
+    .withWatermark("timestamp", "1 hour")
+    .groupBy(functions.window(col("timestamp"), "30 seconds", "10 seconds"), col("value"))
+    .count()
+    .writeStream().outputMode("update").format("console").start();
+\end{lstlisting}
+
+---
+
+\section{Engineering Analysis and Architectural Trade-offs}
+
+\begin{table}[htbp]
+\centering
+\caption{Architectural Trade-offs across Spark Execution Models}
+\label{tab:spark_tradeoffs_en}
+\begin{tabularx}{\textwidth}{l X X X}
+\toprule
+\textbf{Dimension} & \textbf{Spark Core (RDD)} & \textbf{Spark SQL / Structured Streaming} & \textbf{DStreams (Micro-Batch)} \\
+\midrule
+\textbf{Optimization} & Manual (opaque lambdas; developer controls caching). & Catalyst Optimizer + Whole-Stage Codegen + columnar cache. & Manual per-batch RDD optimization. \\
+\textbf{Latency / Overhead} & Batch-oriented; shuffle boundaries create stage barriers. & Micro-batch latency (seconds/hundreds of ms); incremental state. & Micro-batch latency bounded by batch interval. \\
+\textbf{Fault Tolerance} & Lineage recomputation per lost partition. & Lineage + checkpointed incremental state + replayable sources. & Replicated input buffers + lineage + \texttt{checkpoint()} for state. \\
+\textbf{State Management} & Stateless per job; driver loop + \texttt{cache()} for iterations. & Managed incremental state bounded by \texttt{withWatermark}. & \texttt{updateStateByKey}, \texttt{mapWithState}, or \texttt{window}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+---
+
+\section{Review Questions and Exam / Evaluation Lab Problem Solutions (Politecnico di Milano)}
+
+\subsection{Analytical Review Questions}
+\begin{enumerate}
+    \item \textbf{Why does Spark split a DAG into stages at shuffle boundaries, and how does this affect task parallelism?} \\
+    Transformations without data repartitioning (narrow dependencies, e.g., \texttt{map}, \texttt{filter}) can be pipelined on each partition independently within a single stage. Wide dependencies (e.g., \texttt{reduceByKey}, \texttt{join}) require shuffling keys across workers, creating a stage barrier. Each stage is decomposed into one task per partition, maximizing data locality.
+    \item \textbf{Why does an iterative Spark algorithm degrade to $O(k^2)$ work without \texttt{cache()}, and why is \texttt{unpersist()} important?} \\
+    Because Spark jobs are acyclic DAGs, each iteration spawns a new job. Without \texttt{cache()}, iteration $k$ recomputes the entire lineage from the source file. Caching the latest RDD avoids recomputation, while calling \texttt{unpersist()} on the previous RDD prevents LRU cache thrashing and memory exhaustion.
+    \item \textbf{Why is \texttt{withWatermark} essential in Structured Streaming when using \texttt{groupBy(window(...))} on event time?} \\
+    Without a watermark, Spark must retain intermediate aggregate state for every past window forever in case late out-of-order events arrive, causing unbounded memory growth. A watermark bounds how late data can be before being discarded, enabling state garbage collection.
+\end{enumerate}
+
+\subsection{Exam Problem 1 (Lab 1 -- Iterative Transitive Closure): Social Network Friends}
+\textbf{Problem Statement}: Given a CSV file \texttt{friends.csv} with schema \texttt{(person: String, friend: String)}, write an iterative Spark SQL program that computes the \textbf{transitive closure} of the friendship relation, using \texttt{cache()} and \texttt{unpersist()} to avoid quadratic recomputation.
+
+\begin{lstlisting}[language=Java, caption={Iterative transitive closure in Spark SQL (FriendsComputation)}]
+Dataset<Row> closure = input.distinct();
+closure.cache();
+long prevCount = 0;
+long currCount = closure.count();
+
+while (currCount > prevCount) {
+    prevCount = currCount;
+    Dataset<Row> oldClosure = closure;
+    // Join closure(a, b) with input(b, c) to discover (a, c)
+    Dataset<Row> newEdges = closure.as("c")
+        .join(input.as("i"), col("c.friend").equalTo(col("i.person")))
+        .select(col("c.person"), col("i.friend"));
+    closure = closure.union(newEdges).distinct();
+    closure.cache();
+    currCount = closure.count(); // Action triggers execution
+    oldClosure.unpersist();
+}
+closure.show();
+\end{lstlisting}
+
+\subsection{Exam Problem 2 (Eval Lab 2022): Cities Population \& Hotel Bookings}
+\textbf{Problem Statement}: Given two static CSVs \texttt{cities\_regions.csv} (\texttt{city, region}) and \texttt{cities\_population.csv} (\texttt{id, city, population}) and a streaming \texttt{rate} source \texttt{bookings} (\texttt{timestamp, value} where \texttt{value} is the city \texttt{id}):
+\begin{itemize}
+    \item \textbf{Q1 \& Q2}: Compute total population per region, and city count + maximum city population per region (minimizing recomputations).
+    \item \textbf{Q3}: Iteratively evolve city populations on \texttt{JavaRDD<Integer>} ($+1\%$ if $>1000$, $-1\%$ if $<1000$, rounded) until total population exceeds $100{,}000{,}000$.
+    \item \textbf{Q4}: Compute total bookings per region in a 30-second window sliding every 5 seconds.
+\end{itemize}
+
+\begin{lstlisting}[language=Java, caption={Eval Lab 2022 solution (Cities.java)}]
+// Join and cache once for Q1, Q2, and Q4
+Dataset<Row> joined = citiesPopulation
+    .join(citiesRegions, citiesPopulation.col("city").equalTo(citiesRegions.col("city")));
+joined.cache();
+
+Dataset<Row> q1 = joined.groupBy("region").sum("population");
+q1.show();
+
+Dataset<Row> q2 = joined.groupBy("region")
+    .agg(count("id").alias("numCities"), max("population").alias("maxPop"));
+q2.show();
+
+// Q3: Iterative RDD evolution with cache/unpersist
+JavaRDD<Integer> pop = citiesPopulation.toJavaRDD().map(r -> r.getInt(2));
+pop.cache();
+long totalPop = pop.mapToDouble(Integer::doubleValue).sum().longValue();
+int year = 0;
+while (totalPop <= 100_000_000L) {
+    year++;
+    JavaRDD<Integer> oldPop = pop;
+    pop = pop.map(p -> p > 1000 ? (int) Math.round(p * 1.01)
+                              : (p < 1000 ? (int) Math.round(p * 0.99) : p));
+    pop.cache();
+    totalPop = pop.mapToDouble(Integer::doubleValue).sum().longValue();
+    oldPop.unpersist();
+    System.out.println("Year: " + year + ", total population: " + totalPop);
+}
+
+// Q4: Stream-static join with 30s window, 5s slide
+StreamingQuery q4 = bookings
+    .join(joined, bookings.col("value").equalTo(joined.col("id")))
+    .groupBy(functions.window(col("timestamp"), "30 seconds", "5 seconds"), col("region"))
+    .count()
+    .writeStream().outputMode("update").format("console").start();
+q4.awaitTermination();
+\end{lstlisting}
+
+\subsection{Exam Problem 3 (Eval Lab 2025): Product Analytics (Batch + Streaming)}
+\textbf{Problem Statement}: Given static CSVs \texttt{products} (\texttt{ProductID, Category, Price}) and \texttt{historicalPurchases} (\texttt{ProductID, Quantity}), plus a streaming source \texttt{purchasesStream} (\texttt{timestamp, Product, Quantity}):
+\begin{itemize}
+    \item \textbf{Q1}: Top 5 most purchased products by \texttt{totalQuantity}.
+    \item \textbf{Q2}: \texttt{totalRevenue = Price * totalQuantity} for each top product.
+    \item \textbf{Q3 \& Q4}: For each top product in a 15-second window (slide 5 seconds), compute \texttt{streamQuantity} and \texttt{difference = totalQuantity - streamQuantity}, printing updated rows to console.
+\end{itemize}
+
+\begin{lstlisting}[language=Java, caption={Eval Lab 2025 solution (ProductAnalyticsXX.java)}]
+// Q1: Top 5 most purchased products (cached for Q2, Q3, Q4)
+Dataset<Row> topProducts = historicalPurchases
+    .groupBy("ProductID")
+    .agg(sum("Quantity").alias("totalQuantity"))
+    .orderBy(col("totalQuantity").desc())
+    .limit(5);
+topProducts.cache();
+topProducts.show();
+
+// Q2: Revenue per (Category, ProductID)
+Dataset<Row> revenue = topProducts
+    .join(products, "ProductID")
+    .withColumn("totalRevenue", col("Price").multiply(col("totalQuantity")))
+    .select("Category", "ProductID", "totalRevenue");
+revenue.show();
+
+// Q3 & Q4: Windowed stream-static join and difference
+Dataset<Row> windowed = purchasesStream
+    .join(topProducts, purchasesStream.col("Product").equalTo(topProducts.col("ProductID")))
+    .groupBy(functions.window(col("timestamp"), "15 seconds", "5 seconds"),
+             col("Product"), col("totalQuantity"))
+    .agg(sum("Quantity").alias("streamQuantity"));
+
+Dataset<Row> diff = windowed
+    .withColumn("difference", col("totalQuantity").minus(col("streamQuantity")))
+    .select("window", "Product", "totalQuantity", "streamQuantity", "difference");
+
+StreamingQuery query = diff.writeStream()
+    .outputMode("update")
+    .format("console")
+    .start();
+query.awaitTermination();
+\end{lstlisting}

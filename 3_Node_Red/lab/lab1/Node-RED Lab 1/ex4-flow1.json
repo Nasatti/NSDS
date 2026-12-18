@@ -1,0 +1,100 @@
+[
+    {
+        "id": "e01ed67a82750b25",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "535f66e142b3dd35",
+        "type": "inject",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "120",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "60",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 120,
+        "wires": [
+            [
+                "352a4b0faeddb47b"
+            ]
+        ]
+    },
+    {
+        "id": "352a4b0faeddb47b",
+        "type": "http request",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=45.4643&longitude=9.1895&current=alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&forecast_days=1",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 330,
+        "y": 120,
+        "wires": [
+            [
+                "d8ba4c6021e50de6"
+            ]
+        ]
+    },
+    {
+        "id": "d8ba4c6021e50de6",
+        "type": "function",
+        "z": "e01ed67a82750b25",
+        "name": "Extract values",
+        "func": "msg.payload = msg.payload.current;\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 540,
+        "y": 120,
+        "wires": [
+            [
+                "b72b06cb9918fec1"
+            ]
+        ]
+    },
+    {
+        "id": "b72b06cb9918fec1",
+        "type": "file",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "filename": "pollen.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 720,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    }
+]

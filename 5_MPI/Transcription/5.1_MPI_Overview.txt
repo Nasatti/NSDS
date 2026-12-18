@@ -1,0 +1,309 @@
+Hello everyone and welcome to this first
+lecture on MPI, the message passing
+interface.
+We start from the motivations and we see
+the typical use cases for MPI. Then we
+also discuss some history when MPI was
+first proposed.
+MPI is a standard, so a specification,
+so not a concrete implementation for
+high performance computing programs, HPC
+programs.
+The specification standardizes an API
+and then various concrete
+implementations exist.
+For instance, during this course I will
+use Open MPI.
+As it is designed for high performance
+computing, the typical implementations
+target low level programming languages
+such as C, C++ or Fortran.
+The goal of MPI is to develop a standard
+API that is general, so adapts to
+various problems. It is easy to use, it
+is portable, it is efficient.
+Historically, the problems that MPI
+addresses originated in the 80s when
+parallel and distributed computing first
+emerged.
+As it always happens, several
+independent solutions were proposed with
+different trade-offs between
+portability, performance, ease of use.
+But there was no standard.
+The requirements for a standard were
+defined in 1992 as part of the workshop
+on standards for message passing in
+distributed memory environment.
+A working group started working on the
+definition and in 1994
+the first version of MPI was released.
+Today the current version is MPI 4.0
+and it was approved in
+2021.
+MPI is typically adopted for
+compute-intensive tasks,
+meaning tasks
+where computational power is the main
+bottleneck.
+Um the typical examples are computer
+simulations like molecular modeling,
+which is used for for example for drug
+discovery,
+computational fluid dynamics that you
+can find in climate modeling or
+agent-based simulations, for example to
+study the dynamics of populations.
+In these simulations, you need to solve
+complex equations that describe the
+evolution of the system.
+Notice that these tasks are different
+from data-intensive tasks where the main
+problems emerge from the characteristics
+of the data. For instance, we see in
+this course Apache Spark. Apache Spark
+needs to analyze huge volumes of data,
+so the problem there is the size of the
+data.
+Apache Kafka, we also see it in this
+course, it manages large streams
+of data coming from external sources.
+Instead, in computer simulations, you
+don't have external data, but typically
+you simply load the initial conditions
+of your equations in memory before
+starting the computation and then the
+problem becomes
+compute-intensive.
+Other examples of data-intensive tasks
+are the ones that you can find in
+distributed databases which manage
+concurrent accesses to state.
+Whereas in computer simulations,
+you don't have interactions with
+external users typically.
+So MPI provides a single program
+multiple processes abstraction.
+The developer writes a single program
+that is executed in parallel by multiple
+processes.
+Each process
+has an associated identifier which is
+called
+the rank in MPI jargon.
+And then the developer can use the rank
+to differentiate the behavior of
+processes. For instance, you can say if
+rank is zero, the process does that. If
+the rank is one, the process does
+something else.
+Then MPI offers point-to-point and
+collective primitives for communication
+and synchronization.
+With respect to data-intensive and big
+data platforms,
+which we also address as part of this
+course using Apache Spark,
+MPI presents several differences.
+Let me list a few.
+In terms of API, big data platforms
+focus on ease of use.
+Users may not be expert developers, but
+for example, analysts that want to
+extract useful knowledge from huge
+volumes of data.
+MPI instead focuses on performance. As a
+consequence, big data platforms define
+high-level abstractions that are
+specialized for
+specific scenarios, for instance,
+relational data or graph data.
+Whereas MPI provides low-level, very
+general primitives. They just send and
+receive messages and synchronize.
+In big data platforms,
+parallelism, synchronization,
+communication tends to be implicit.
+Again, to make the API simple.
+Whereas in
+MPI,
+we fully expose communication and
+synchronization. There are primitives
+for communication and synchronization.
+Then big data platforms focus on fast
+prototyping to rapidly analyze the
+available data
+and the tasks, the analytical tasks may
+continuously change over time.
+While computer simulations frequently
+consist of highly optimized code that is
+used and perfected for years, decades.
+Big data platforms aim to achieve their
+tasks while reducing
+the hardware costs. So the same
+resources may be overcommitted, may be
+used for different analytical tasks in
+parallel, and tasks are dynamically
+spawned when there are available
+resources.
+MPI instead aims to use all available
+resources to speed up the simulation. So
+typically it's statically
+takes all the resources and does not
+share
+the resources with other processes.
+Big data platforms include mechanisms
+for fault tolerance
+while MPI assumes reliable hardware. It
+typically runs on so-called
+supercomputers
+that are assumed to be reliable enough.
+For the same reasons, big data platforms
+are designed to deal with heterogeneous
+hardware
+where the
+some hosts may slow down the computation
+progress.
+Instead, MPI assumes homogeneous and
+highly reliable hardware where nodes
+proceed in the simulation more or less
+at the same speed in a synchronous way.
+This leads to what is called bulk
+synchronous computations.
+All the nodes perform exactly the same
+step of the computation in parallel, and
+then they exchange the partial results
+and move to the next step.
+In contrast, big data platforms
+typically try to overlap computation and
+communication between nodes.
+Now let's see an overview of the MPI
+programming paradigm.
+This is the structure of an MPI program.
+The developer includes the libraries
+that implement MPI.
+Then writes the usual declarations,
+prototypes, functions.
+And then at some point the developer
+initializes the MPI environment. And the
+block of code between MPI initialization
+and MPI termination is executed in
+parallel by multiple processes.
+And that portion of code can include
+both computations and invocations to MPI
+communications and synchronization
+primitives.
+This is the format of MPI calls. All of
+them have a name that start with MPI
+underscore something.
+And all of them return an integer
+representing an error code. The error
+code is MPI success if no error
+occurred.
+Or a code that points to the specific
+error that occurred.
+This is a simple example of an MPI
+program.
+The only differences with respect to a
+sequential program are, first, it
+includes the MPI.h header that contains
+the definition of the MPI procedures.
+Second, it invokes MPI init and MPI
+finalize.
+The print is executed in parallel by
+many processes.
+By default, one process for each core in
+the host machine, if you use a single
+machine, but you can pass a list of
+hosts for distributed processing.
+How to compile and run MPI programs
+depends on the specific implementation
+used.
+In our examples, we will use Open MPI.
+To compile, we use mpicc.
+To run, we use mpirun.
+We can specify the number of processes
+to instantiate, the number of processes
+that will run the program in parallel.
+These programs will be instantiated on
+one or more hosts, computers.
+So if you want to try running MPI
+programs on multiple computers,
+you need to run so you need to put your
+executable
+on all computers under the same exact
+path and you need to have the same
+version and implementation of MPI on all
+machines.
+Then the user that starts MPI run needs
+to have
+SSH access to all computers using public
+key authentication.
+If you fulfill these requirements, then
+simply running MPI run will execute your
+code in parallel on multiple processes
+on multiple machines.
+MPI organizes processes into so-called
+groups that exchange messages over a
+communicator.
+The communicator defines the scope of
+the group, the scope of the
+communication.
+Most MPI routines require the developer
+to specify a communicator as an
+argument, typically the last argument.
+The MPI COMM WORLD is a predefined
+communicator that includes the world. So
+all MPI processes
+that you started your program on.
+Within a communicator, every process has
+its own
+rank.
+We already mentioned the rank. The rank
+is an integer ID assigned by the system
+to that process for a given
+communicator.
+Ranks are contiguous and begin at zero
+and they are used to specify
+sources and destinations for
+messaging primitives
+and they are also used in
+to control the program execution. I I
+gave this example. You can say if the
+rank is zero, do this. If it is not
+zero, do that.
+MPI provides several functions to manage
+and query the environment from the
+perspective of the process.
+MPI
+communicator size takes in input a
+communicator and returns the total
+number of MPI processes in that
+communicator.
+Notice that the input the output for all
+these
+procedures is always returned by
+changing some parameter that is passed
+by reference.
+In this in the first case, it's the size
+parameter that is passed as a pointer.
+Why this? Because the real return value
+is always used for error handling as we
+have seen in the previous slide.
+Then
+the MPI communicator rank takes in
+input, so the second function in this
+slide takes in input a communicator and
+returns the rank of the calling process
+within that communicator.
+The third one, MPI get processor name,
+returns the name of the calling process.
+Here is an example of a simple code
+where each process obtains and prints
+the size of the world communicator, MPI
+COM WORLD, and its rank within the world
+communicator.
+You can refer to the hands-on videos for
+more details on how to download and run
+the MPI tutorial that includes this
+program.

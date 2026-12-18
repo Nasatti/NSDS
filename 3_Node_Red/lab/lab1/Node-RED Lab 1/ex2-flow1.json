@@ -1,0 +1,241 @@
+[
+    {
+        "id": "06b49be3f59d2835",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "ea87d5c03b903cc3",
+        "type": "openweathermap",
+        "z": "06b49be3f59d2835",
+        "name": "Milan",
+        "wtype": "current",
+        "lon": "",
+        "lat": "",
+        "city": "Milan",
+        "country": "IT",
+        "language": "en",
+        "x": 310,
+        "y": 120,
+        "wires": [
+            [
+                "ac8aa94ca5fd3d84"
+            ]
+        ]
+    },
+    {
+        "id": "9c8bd1b7299a2e48",
+        "type": "inject",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "60",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 120,
+        "wires": [
+            [
+                "ea87d5c03b903cc3"
+            ]
+        ]
+    },
+    {
+        "id": "ac8aa94ca5fd3d84",
+        "type": "function",
+        "z": "06b49be3f59d2835",
+        "name": "Split tempc and humidity",
+        "func": "\nreturn [{payload: msg.payload.tempc}, {payload: msg.payload.humidity}];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 510,
+        "y": 120,
+        "wires": [
+            [
+                "61bb8f0e5e7ac255"
+            ],
+            [
+                "97d3a57c2f3bd650"
+            ]
+        ]
+    },
+    {
+        "id": "61bb8f0e5e7ac255",
+        "type": "file",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "temp_reading.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 730,
+        "y": 80,
+        "wires": [
+            [
+                "7c9f2c260ea465cf"
+            ]
+        ]
+    },
+    {
+        "id": "97d3a57c2f3bd650",
+        "type": "file",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "hum_reading.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 720,
+        "y": 160,
+        "wires": [
+            [
+                "b21f938df4b03c58"
+            ]
+        ]
+    },
+    {
+        "id": "7c9f2c260ea465cf",
+        "type": "file in",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "temp_reading.txt",
+        "filenameType": "str",
+        "format": "",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "allProps": false,
+        "x": 930,
+        "y": 80,
+        "wires": [
+            [
+                "fb8d7da36c5e4cec"
+            ]
+        ]
+    },
+    {
+        "id": "b21f938df4b03c58",
+        "type": "file in",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "hum_reading.txt",
+        "filenameType": "str",
+        "format": "",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "allProps": false,
+        "x": 920,
+        "y": 160,
+        "wires": [
+            [
+                "d4e2cb045d0c5c8a"
+            ]
+        ]
+    },
+    {
+        "id": "fb8d7da36c5e4cec",
+        "type": "function",
+        "z": "06b49be3f59d2835",
+        "name": "Compute mean",
+        "func": "var mean = 0;\nif(msg.payload.length==1){\n    mean = parseFloat(msg.payload[0]);\n} else {\n    mean = (parseFloat(msg.payload[msg.payload.length - 1]) + parseFloat(msg.payload[msg.payload.length - 2]))/2.0;\n}\nmsg.payload = mean;\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1140,
+        "y": 80,
+        "wires": [
+            [
+                "725ec08b93142dca"
+            ]
+        ]
+    },
+    {
+        "id": "d4e2cb045d0c5c8a",
+        "type": "function",
+        "z": "06b49be3f59d2835",
+        "name": "Compute mean",
+        "func": "var mean = 0;\nif (msg.payload.length == 1) {\n    mean = parseFloat(msg.payload[0]);\n} else {\n    mean = (parseFloat(msg.payload[msg.payload.length - 1]) + parseFloat(msg.payload[msg.payload.length - 2])) / 2;\n}\nmsg.payload = mean;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1140,
+        "y": 160,
+        "wires": [
+            [
+                "7fc27e32f8b8a509"
+            ]
+        ]
+    },
+    {
+        "id": "725ec08b93142dca",
+        "type": "file",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "temp_mean.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "true",
+        "encoding": "none",
+        "x": 1340,
+        "y": 80,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "7fc27e32f8b8a509",
+        "type": "file",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "filename": "hum_mean.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "true",
+        "encoding": "none",
+        "x": 1340,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "e655a09a8378668c",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-openweathermap": "1.0.1"
+        }
+    }
+]

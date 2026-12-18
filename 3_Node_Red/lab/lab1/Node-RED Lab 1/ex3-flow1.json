@@ -1,0 +1,84 @@
+[
+    {
+        "id": "e01ed67a82750b25",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "fb05b82b4f153a1c",
+        "type": "openweathermap",
+        "z": "e01ed67a82750b25",
+        "name": "Milan",
+        "wtype": "current",
+        "lon": "",
+        "lat": "",
+        "city": "Milan",
+        "country": "IT",
+        "language": "en",
+        "x": 310,
+        "y": 120,
+        "wires": [
+            [
+                "953c9eef80b3a02a"
+            ]
+        ]
+    },
+    {
+        "id": "535f66e142b3dd35",
+        "type": "inject",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "60",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 120,
+        "wires": [
+            [
+                "fb05b82b4f153a1c"
+            ]
+        ]
+    },
+    {
+        "id": "953c9eef80b3a02a",
+        "type": "function",
+        "z": "e01ed67a82750b25",
+        "name": "function 1",
+        "func": "var old_tempc = context.get('tempc');\nvar old_hum = context.get('humidity');\ncontext.set(\"tempc\", msg.payload.tempc);\ncontext.set(\"humidity\", msg.payload.humidity);\n\nif (old_tempc == null){\n    global.set(\"mean_tempc\", msg.payload.tempc);\n} else {\n    global.set(\"mean_tempc\", (msg.payload.tempc+old_tempc)/2);\n}\n\nif (old_hum == null) {\n    global.set(\"mean_humidity\", msg.payload.humidty);\n} else {\n    global.set(\"mean_humidity\", (msg.payload.humidty+old_hum)/2);\n}\n\nreturn null;\n\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "e969957128384cb2",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-openweathermap": "1.0.1"
+        }
+    }
+]

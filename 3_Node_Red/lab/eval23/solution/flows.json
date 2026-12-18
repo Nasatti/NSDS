@@ -1,0 +1,233 @@
+[
+    {
+        "id": "92929cd13e679823",
+        "type": "tab",
+        "label": "nodered-group29",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "92635752ff1b0d24",
+        "type": "chatbot-telegram-receive",
+        "z": "92929cd13e679823",
+        "bot": "e145681d1fc7e143",
+        "botProduction": "e145681d1fc7e143",
+        "x": 90,
+        "y": 260,
+        "wires": [
+            [
+                "8d721f134b7208f4"
+            ]
+        ]
+    },
+    {
+        "id": "8d721f134b7208f4",
+        "type": "function",
+        "z": "92929cd13e679823",
+        "name": "Parser",
+        "func": "let parameters = msg.payload.content.toLowerCase().split(\" \");\nif (parameters.length === 4){\n\n    if (parameters[2] === \"1\" && parameters[3] === \"day\" || parameters[2] === \"2\" && parameters[3] === \"days\"){\n\n        if(parameters[1] === \"wind\" || parameters[1] === \"forecast\"){\n\n            if (parameters[0] === \"milan\") {\n                return [msg, null, null];\n            } else if (parameters[0] === \"rome\") {\n                return [null, msg, null];\n            }\n\n        }\n\n    }\n\n}\n\n\nreturn [null, null, msg];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 370,
+        "y": 260,
+        "wires": [
+            [
+                "04e3134e3483e223"
+            ],
+            [
+                "3dab02298edc18a1"
+            ],
+            [
+                "b1c550f2380c600a"
+            ]
+        ]
+    },
+    {
+        "id": "04e3134e3483e223",
+        "type": "openweathermap",
+        "z": "92929cd13e679823",
+        "name": "Milan's weather",
+        "wtype": "forecast",
+        "lon": "",
+        "lat": "",
+        "city": "Milan",
+        "country": "IT",
+        "language": "en",
+        "x": 780,
+        "y": 180,
+        "wires": [
+            [
+                "0cb9f75246938bc3"
+            ]
+        ]
+    },
+    {
+        "id": "3dab02298edc18a1",
+        "type": "openweathermap",
+        "z": "92929cd13e679823",
+        "name": "Rome's weather",
+        "wtype": "forecast",
+        "lon": "",
+        "lat": "",
+        "city": "Rome",
+        "country": "IT",
+        "language": "en",
+        "x": 780,
+        "y": 320,
+        "wires": [
+            [
+                "0cb9f75246938bc3"
+            ]
+        ]
+    },
+    {
+        "id": "0cb9f75246938bc3",
+        "type": "function",
+        "z": "92929cd13e679823",
+        "name": "Filter",
+        "func": "let time;\nlet day;\nlet type;\nlet result;\nlet changed = \"\";\n\nif (msg.originalMessage.text.toLowerCase().indexOf(\"1 day\")  !== -1){\n    day = \"tomorrow\";\n    time = msg.payload[8];\n} else if (msg.originalMessage.text.toLowerCase().indexOf(\"2 days\") !== -1) {\n    day = \"in two days\";\n    time = msg.payload[16];\n}\n\nlet message;\nif (msg.originalMessage.text.toLowerCase().indexOf(\"wind\") !== -1){\n    type = \"windspeed\";\n    \n    result = time.wind.speed;    \n} else if (msg.originalMessage.text.toLowerCase().indexOf(\"forecast\") !== -1) {\n    type = \"forecast\";\n\n    result = time.weather[0].description;\n}\n\nif (!flow.get(type)) {\n    flow.set(type, 0);\n}\nflow.set(type, flow.get(type) + 1);\n\nlet context_key = type + \"_\" + msg.location.city + \"_\" + time.dt;\n\nif (context.get(context_key) && context.get(context_key) !== result) {\n    changed = \"It changed since the last time I was asked!\";\n} else if (context.get(context_key)) {\n    changed = \"It is the same as the last time I was asked!\";\n}\n\ncontext.set(context_key, result);\n\n\nmsg.day = day;\nmsg.type = type;\nmsg.result = result;\nmsg.changed = changed;\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1010,
+        "y": 260,
+        "wires": [
+            [
+                "698d5081e5f0ecd7"
+            ]
+        ]
+    },
+    {
+        "id": "c5176985559e1392",
+        "type": "chatbot-telegram-send",
+        "z": "92929cd13e679823",
+        "bot": "e145681d1fc7e143",
+        "botProduction": "e145681d1fc7e143",
+        "track": false,
+        "passThrough": false,
+        "errorOutput": false,
+        "outputs": 0,
+        "x": 1470,
+        "y": 260,
+        "wires": []
+    },
+    {
+        "id": "6a7960d46631204e",
+        "type": "inject",
+        "z": "92929cd13e679823",
+        "name": "Every 1 minute",
+        "props": [],
+        "repeat": "60",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "0",
+        "topic": "",
+        "x": 320,
+        "y": 560,
+        "wires": [
+            [
+                "8958f8483e1a2f6b"
+            ]
+        ]
+    },
+    {
+        "id": "8958f8483e1a2f6b",
+        "type": "function",
+        "z": "92929cd13e679823",
+        "name": "Reset & format log",
+        "func": "if (!flow.get(\"windspeed\")){\n    flow.set(\"windspeed\", 0);\n}\nif (!flow.get(\"forecast\")){\n    flow.set(\"forecast\", 0);\n}\n\nmsg.payload = \"Wind: \" + flow.get(\"windspeed\") + \"\\n\" + \n              \"Forecast: \" + flow.get(\"forecast\");\nflow.set(\"windspeed\", 0);\nflow.set(\"forecast\", 0);\n\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 550,
+        "y": 560,
+        "wires": [
+            [
+                "d075fedb0cc0332d"
+            ]
+        ]
+    },
+    {
+        "id": "d075fedb0cc0332d",
+        "type": "file",
+        "z": "92929cd13e679823",
+        "name": "Write log.txt",
+        "filename": "log.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": true,
+        "overwriteFile": "true",
+        "encoding": "none",
+        "x": 810,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "698d5081e5f0ecd7",
+        "type": "chatbot-message",
+        "z": "92929cd13e679823",
+        "name": "Output",
+        "message": [
+            {
+                "message": "Expected {{msg.type}} in {{msg.location.city}} {{msg.day}} is {{msg.result}}!\n{{msg.changed}}"
+            }
+        ],
+        "language": "none",
+        "x": 1190,
+        "y": 260,
+        "wires": [
+            [
+                "c5176985559e1392"
+            ]
+        ]
+    },
+    {
+        "id": "b1c550f2380c600a",
+        "type": "chatbot-message",
+        "z": "92929cd13e679823",
+        "name": "Error",
+        "message": [
+            {
+                "message": "Error in the parameters.\nFormat of the request must be:\n[milan|rome] [forecast|wind] [1 day|2 days]"
+            }
+        ],
+        "language": "none",
+        "x": 750,
+        "y": 420,
+        "wires": [
+            [
+                "c5176985559e1392"
+            ]
+        ]
+    },
+    {
+        "id": "e145681d1fc7e143",
+        "type": "chatbot-telegram-node",
+        "botname": "Node-RED Lab",
+        "usernames": "",
+        "polling": "1000",
+        "store": "",
+        "log": "",
+        "debug": false,
+        "skipMediaFiles": false,
+        "webHook": "",
+        "connectMode": "polling",
+        "storeMessages": true,
+        "enableMissionControl": false,
+        "inspectMessages": true,
+        "chatbotId": ""
+    }
+]

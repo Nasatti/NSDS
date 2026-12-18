@@ -1,0 +1,392 @@
+\chapter{Piattaforme di Streaming Distribuito e Apache Kafka}
+
+\section{Comunicazione Event-Based e Architettura dei Microservizi}
+
+\subsection{Il Paradigma Event-Based e le Tre Proprietà di Disaccoppiamento}
+Nei sistemi distribuiti su larga scala, l'interazione asincrona basata sugli eventi costituisce il fondamento dello stile architetturale \textbf{Event-Based} (\textit{Event-Driven Architecture}). In questo modello, i componenti applicativi comunicano esclusivamente scambiandosi messaggi che rappresentano \textbf{eventi} accaduti nel dominio (es. una telecamera di sicurezza che rileva l'ingresso di una persona in una stanza, generando un evento osservato asincronamente da una dashboard di monitoraggio).
+
+I componenti assumono due ruoli logici principali (non mutuamente escludenti, in quanto un medesimo servizio può agire sia da produttore sia da consumatore):
+\begin{itemize}
+    \item \textbf{Producer / Publisher}: Generano notifiche di eventi senza conoscere chi le elaborerà.
+    \item \textbf{Consumer / Subscriber}: Sottoscrivono i flussi di eventi di loro interesse ed elaborano le notifiche in modo asincrono.
+\end{itemize}
+
+Tutta la comunicazione è mediata da un servizio intermedio — nel nostro caso \textbf{Apache Kafka} — che conferisce al sistema tre proprietà strutturali di disaccoppiamento:
+\begin{enumerate}
+    \item \textbf{Disaccoppiamento Spaziale (\textit{Space Decoupling})}: Produttori e consumatori non devono conoscersi né possedere gli indirizzi di rete reciproci. È possibile aggiungere dinamicamente nuovi sensori, produttori o servizi di consumo senza riavviare o riconfigurare i componenti preesistenti.
+    \item \textbf{Disaccoppiamento di Sincronizzazione (\textit{Synchronization Decoupling})}: I produttori non rimangono bloccati in attesa che i consumatori elaborino il dato, e i consumatori ricevono gli eventi in modo asincrono. L'assenza di sincronizzazione esplicita promuove la scalabilità orizzontale.
+    \item \textbf{Disaccoppiamento Temporale (\textit{Time Decoupling})}: Grazie alla persistenza durevole garantita da Kafka, produttori e consumatori non devono essere simultaneamente attivi. Se un consumatore subisce un arresto o una manutenzione temporanea mentre il produttore continua a pubblicare, al ripristino il consumatore potrà contattare Kafka e recuperare tutti gli eventi persi durante l'indisponibilità.
+\end{enumerate}
+
+\subsection{Caso di Studio: Migrazione da RPC Sincrono a Event-Based nei Microservizi}
+Per comprendere l'impatto progettuale di Kafka, si consideri un'applicazione e-commerce strutturata a \textbf{microservizi indipendenti} (ciascuno dotato del proprio stato locale e del proprio database privato, senza condivisione diretta di memoria o DB):
+\begin{itemize}
+    \item \textbf{Orders Service}: Elabora gli ordini ricevuti dai clienti tramite il frontend.
+    \item \textbf{Shipping Service}: Organizza la spedizione fisica dei prodotti ordinati.
+    \item \textbf{Customer Service}: Gestisce i profili anagrafici e gli indirizzi di consegna dei clienti.
+\end{itemize}
+
+In un'architettura basata su chiamate sincrone (RPC / HTTP REST), si individuano due tipologie di interazioni:
+\begin{enumerate}
+    \item \textbf{Comandi (\textit{Commands})}: Operazioni che mutano lo stato del destinatario. Ad esempio, \textit{Orders} invoca \textit{Shipping} per registrare una nuova spedizione. Trasformando questo comando in un evento scritto su un topic \texttt{orders}, i due servizi risultano disaccoppiati nello spazio e nel tempo: se \textit{Shipping} viene spento per manutenzione, \textit{Orders} continua a funzionare indisturbato; inoltre, è possibile introdurre successivamente nuovi servizi (es. un servizio di analisi e statistiche sugli ordini) che leggono il medesimo log \texttt{orders} a costo zero sull'infrastruttura esistente.
+    \item \textbf{Query (\textit{Queries})}: Operazioni di sola lettura. Nel modello RPC, \textit{Shipping} interroga sincronamente \textit{Customer} per ottenere l'indirizzo di consegna. Se \textit{Customer} è sovraccarico o irraggiungibile, anche \textit{Shipping} diventa lento o indisponibile (\textit{cascading failure}). Nell'approccio event-based, \textbf{si capovolge la direzione dell'interazione}: ogniqualvolta cambia l'indirizzo di un cliente, il \textit{Customer Service} pubblica un evento di aggiornamento su un topic \texttt{customer-updates}; lo \textit{Shipping Service} legge asincronamente tali notifiche e mantiene una \textbf{vista locale replicata} degli indirizzi nel proprio database.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_02/deck1_slide_18.png}
+\caption{Caso di studio microservizi: architettura finale disaccoppiata con topic \texttt{Order} e vista locale alimentata dal topic \texttt{Customer updates}.}
+\label{fig:kafka_microservices_it}
+\end{figure}
+
+Questa scelta comporta un compromesso ingegneristico esplicito: si accetta un'eventuale \textbf{inconsistenza temporanea} (\textit{eventual consistency}, poiché lo \textit{Shipping Service} potrebbe osservare un cambio di indirizzo con qualche istante di ritardo) in cambio di prestazioni elevate, autonomia operativa e disaccoppiamento totale.
+
+\subsection{Event Sourcing e CQRS}
+Il caso di studio evidenzia due pattern architetturali chiave resi possibili da un log persistente come Kafka:
+\begin{itemize}
+    \item \textbf{Event Sourcing}: Anziché considerare lo stato corrente su database come fonte primaria di verità, \textbf{gli eventi diventano la \textit{source of truth}} (*"turning the database inside out"*). Lo stato di qualsiasi servizio, anche se andato perso in seguito a un guasto, può essere ricostruito deterministicamente riavvolgendo e riprocessando la sequenza di eventi passati memorizzati in Kafka.
+    \item \textbf{CQRS (\textit{Command Query Responsibility Segregation})}: Separazione netta tra il percorso di scrittura (\textit{Commands}, che generano eventi) e il percorso di lettura (\textit{Queries}, eseguite su viste materiali locali alimentate asincronamente dal flusso degli eventi).
+\end{itemize}
+
+\subsection{Origini e Adozione di Apache Kafka}
+Originariamente sviluppato presso LinkedIn per gestire i flussi continui dei log distribuiti, Kafka è stato rilasciato come software open source nel 2011 ed è diventato un progetto top-level della Apache Software Foundation nel 2012. Nel 2014 i creatori originali (Jay Kreps, Neha Narkhede, Jun Rao) hanno fondato \textit{Confluent} (quotata al Nasdaq dal 2021) per sviluppare la piattaforma commerciale attorno all'ecosistema. Oggi è adottato da oltre l'80\% delle aziende Fortune 100 (tra cui LinkedIn, Netflix, New York Times).
+
+---
+
+\section{Architettura Interna, Modello Dati e Scelte Progettuali}
+
+\subsection{Servizi dell'Ecosistema e Protocollo Binario}
+Un cluster Kafka è costituito da molteplici server chiamati \textbf{Broker}, che collaborano per fornire capacità distribuite di memorizzazione e instradamento messaggi. Kafka espone principalmente due API fondamentali — \textbf{Producer API} (per scrivere record sui topic) e \textbf{Consumer API} (per leggere dai topic) — affiancate da \textbf{Kafka Connect} (connettori verso database e sistemi esterni quali sorgenti e sink) e \textbf{Kafka Streams} (elaborazione continua e dichiarativa di flussi in tempo reale).
+
+Tutte le comunicazioni tra client e broker avvengono mediante un protocollo binario efficiente su \textbf{TCP}. Dal punto di vista dei broker, sia le \textbf{chiavi} sia i \textbf{valori} di ogni record sono semplici array opachi di byte (\texttt{byte[]}): i client sono responsabili della serializzazione in uscita e della deserializzazione in ingresso. Questa separazione rende Kafka completamente \textbf{indipendente dal linguaggio di programmazione}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck2_slide_4.png}
+\caption{Visione ad alto livello di un cluster Kafka con molteplici broker, producer e consumer.}
+\label{fig:kafka_cluster_it}
+\end{figure}
+
+\subsection{Topic, Partizioni, Offset e Partizionamento Semantico}
+I messaggi (detti anche \textit{record} o \textit{eventi}) sono organizzati logicamente in \textbf{Topic} (per default creati automaticamente alla prima pubblicazione se non preesistenti). Per scalare oltre la capacità di disco e banda di un singolo nodo, ciascun topic viene suddiviso in una o più \textbf{Partizioni} (\textit{Partitions}), distribuite fisicamente tra i broker del cluster.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.74\textwidth]{img/chapter_02/deck2_slide_11.png}
+\caption{Distribuzione fisica delle partizioni di più topic attraverso i broker del cluster e relative politiche di retention.}
+\label{fig:kafka_topics_brokers_it}
+\end{figure}
+
+Ogni partizione è un \textbf{log ordinato, sequenziale, append-only e immutabile}. Ogni nuovo messaggio accodato in fondo alla partizione riceve un identificatore intero monotono crescente denominato \textbf{Offset} ($0, 1, 2, \dots$):
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.70\textwidth]{img/chapter_02/deck2_slide_12.png}
+\caption{Anatomia di un Topic Kafka suddiviso in tre partizioni append-only con offset crescenti.}
+\label{fig:kafka_topic_partitions_it}
+\end{figure}
+
+La chiave del messaggio determina l'instradamento verso la partizione:
+\begin{itemize}
+    \item La strategia di default applica l'hash della chiave modulo il numero di partizioni ($\text{hash}(\text{key}) \bmod P$) allo scopo di bilanciare uniformemente il carico.
+    \item I messaggi aventi la \textbf{medesima chiave} sono sempre garantiti finire nella \textbf{medesima partizione}, preservandone rigorosamente l'ordine FIFO di inserimento.
+    \item Sviluppando classi \texttt{Partitioner} personalizzate è possibile attuare \textbf{partizionamento semantico} e \textit{data locality} (es. forzare un sottoinsieme di chiavi affini sul medesimo broker).
+\end{itemize}
+
+\subsection{Replicazione per Tolleranza ai Guasti e Coordinamento (ZooKeeper $\to$ KRaft)}
+Ogni partizione può essere replicata automaticamente su $N$ broker distinti (dove $N$ è il \textit{Replication Factor}, configurabile per singolo topic). In Kafka vige una regola netta sul ruolo delle repliche:
+\begin{quote}
+\textbf{La replicazione serve esclusivamente per la fault tolerance, NON per scalare le letture.}
+\end{quote}
+Per ciascuna partizione esiste esattamente \textbf{1 Replica Leader} e $N - 1$ \textbf{Repliche Follower}. Tutte le operazioni dei client — sia di scrittura da parte dei Producer sia di lettura da parte dei Consumer — interagiscono \textbf{esclusivamente con la replica Leader}. I Follower operano come copie di backup passive che replicano continuamente il log dal Leader senza mai servire direttamente i client. Con un fattore di replica $N$, il sistema tollera la caduta simultanea fino a $N - 1$ broker senza perdere dati.
+
+Nelle versioni tradizionali (pre-4.x), servizi di coordinamento come la gestione della \textit{cluster membership}, il rilevamento guasti (\textit{failure detection}), la configurazione dei topic e l'elezione del Leader di ciascuna partizione erano affidati a un componente esterno: \textbf{Apache ZooKeeper}. A partire da \textbf{Apache Kafka 4.x} (adottato nelle esercitazioni del corso), ZooKeeper è stato completamente rimosso e sostituito dal protocollo interno \textbf{KRaft (Kafka Raft Metadata Mode)}: un quorum di controller interno gestisce il consenso sui metadati direttamente tramite un log replicato nativo (\texttt{\_\_cluster\_metadata}), semplificando il deployment e accelerando il failover del controller.
+
+\subsection{Perché Kafka è Così Veloce? Le Scelte Architetturali Fondamentali}
+Contrariamente ai broker di messaggistica tradizionali (spesso basati su code in RAM con rimozione immediata dopo la lettura), Kafka offre \textbf{funzionalità superiori} (persistenza configurabile per tempo o dimensione, replay multiplo dei messaggi) unite a \textbf{prestazioni superiori} grazie a tre scelte di design deliberate:
+\begin{enumerate}
+    \item \textbf{Modello Pull e Stato dell'Offset a Carico del Consumer}: I broker Kafka non tracciano quali messaggi ciascun consumer abbia letto. È responsabilità esclusiva del singolo Consumer memorizzare il proprio \textit{Consumer Offset} (tipicamente salvato in un apposito topic di sistema Kafka chiamato \texttt{\_\_consumer\_offsets}). Ciò implica che:
+    \begin{itemize}
+        \item L'aggiunta di migliaia di consumatori non introduce alcun overhead di stato né riconfigurazioni sui broker.
+        \item Il modello \textbf{Pull} impedisce che un consumatore lento o sovraccarico venga sommerso dai broker o rallenti produttori e altri consumatori: ciascun client tira i dati alla propria velocità sostenibile e può anche tornare indietro a un offset precedente (es. offset $0$) per rielaborare la storia.
+    \end{itemize}
+    \item \textbf{I/O Sequenziale su Disco e OS Page Cache}: Le scritture e letture sequenziali su file di log su disco evitano costosi *seek* casuali. Rinunciando a duplicare gli oggetti dentro la heap della JVM (eliminando pause di Garbage Collection), Kafka lascia quasi tutta la RAM fisica a disposizione della \textbf{Page Cache del sistema operativo}. Poiché nella maggior parte dei sistemi event-based i consumer leggono i dati più recenti appena scritti dai producer, tali record risiedono ancora caldi nella Page Cache in memoria centrale.
+    \item \textbf{Trasferimento Zero-Copy (\texttt{sendfile})}: Kafka delega al sistema operativo il trasferimento diretto dei byte dalla Page Cache al buffer della scheda di rete (NIC) evitando inutili copie in spazio utente e minimizzando i cambi di contesto. In condizioni operative reali, il collo di bottiglia prestazionale di un cluster Kafka non è la CPU né il disco, ma \textbf{la banda della scheda di rete}.
+\end{enumerate}
+
+---
+
+\section{Consumer Groups e Semantica di Scalabilità}
+
+Per consentire a una singola applicazione logica di scalare orizzontalmente su più processi e macchine fisiche, Kafka introduce il concetto di \textbf{Consumer Group} (identificato dalla proprietà \texttt{group.id}):
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{img/chapter_02/deck2_slide_15.png}
+\caption{Consumatori indipendenti che leggono dalla medesima partizione mantenendo il proprio offset separato.}
+\label{fig:kafka_consumer_offsets_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck2_slide_19.png}
+\caption{Semantica dei Consumer Group: ciascun gruppo (A e B) riceve tutte le partizioni del cluster, ripartite tra i rispettivi membri.}
+\label{fig:kafka_consumer_groups_it}
+\end{figure}
+
+Le regole fondamentali di consegna sono:
+\begin{itemize}
+    \item \textbf{Tra Consumer Group distinti (Publish-Subscribe)}: Ogni gruppo riceve integralmente l'intero flusso di messaggi del topic in modo indipendente dagli altri gruppi.
+    \item \textbf{Dentro il medesimo Consumer Group (Load Balancing / Queue)}: Ogni partizione è assegnata ad \textbf{al più un consumer fisico} del gruppo. Di conseguenza, il numero massimo di consumatori utili in parallelo all'interno di un gruppo è limitato dal numero di partizioni del topic ($|\text{Consumers}_{\text{attivi}}| \le |\text{Partitions}|$); eventuali consumatori in eccesso rimangono inattivi (\textit{idle}).
+\end{itemize}
+
+---
+
+\section{API Java Fondamentali: Producer, Consumer e Gestione Topic}
+
+\subsection{Producer di Base e Configurazioni Principali}
+La classe \texttt{KafkaProducer<K, V>} è parametrizzata sui tipi Java di chiave e valore e riceve un oggetto \texttt{Properties}:
+\begin{itemize}
+    \item \texttt{bootstrap.servers}: Indirizzo/lista di broker di ingresso (es. \texttt{localhost:9092}).
+    \item \texttt{key.serializer} / \texttt{value.serializer}: Classi incaricate di tradurre oggetti Java in \texttt{byte[]} (es. \texttt{StringSerializer}).
+    \item \texttt{acks}: Livello di conferma richiesto (\texttt{0} nessun ack; \texttt{1} solo Leader; \texttt{all} tutte le repliche In-Sync). Nelle versioni moderne di Kafka il default è \texttt{all} abbinato all'idempotenza abilitata.
+\end{itemize}
+Il metodo \texttt{producer.send(record)} è asincrono e restituisce una \texttt{Future<RecordMetadata>} che permette di conoscere partizione e offset assegnati.
+
+\begin{lstlisting}[language=Java, caption={Schema di Producer Java con gestione asincrona dei metadati}]
+Properties props = new Properties();
+props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+props.put(ProducerConfig.ACKS_CONFIG, "all");
+
+try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
+    ProducerRecord<String, String> record = new ProducerRecord<>("topicA", key, val);
+    Future<RecordMetadata> future = producer.send(record);
+    // Opzionale: attesa sincrona sui metadati
+    RecordMetadata meta = future.get();
+    System.out.printf("Inviato in topic=%s partition=%d offset=%d%n",
+        meta.topic(), meta.partition(), meta.offset());
+}
+\end{lstlisting}
+
+\subsection{Consumer: Auto-Commit, Commit Manuale e Offset Reset}
+Il ciclo di consumo si basa sul metodo \texttt{consumer.poll(Duration timeout)}, una chiamata bloccante che ritorna immediatamente se sono disponibili nuovi record sul cluster, oppure allo scadere dell'intervallo prefissato (es. 5 minuti o 200 ms). I parametri critici di configurazione sono:
+\begin{itemize}
+    \item \texttt{group.id}: Identifica il Consumer Group di appartenenza.
+    \item \texttt{auto.offset.reset}: Definisce il comportamento quando un nuovo Consumer Group si connette per la prima volta (nessun offset salvato): \texttt{earliest} legge fin dal primo messaggio storico disponibile sul log; \texttt{latest} legge esclusivamente i messaggi pubblicati dopo la prima \texttt{poll()}.
+    \item \texttt{enable.auto.commit}: Se \texttt{true} (default), gli offset letti sono committati periodicamente in background ogni \texttt{auto.commit.interval.ms}. Se \texttt{false} (modalità manuale), l'applicazione controlla esplicitamente quando aggiornare l'offset mediante \texttt{commitSync()} (bloccante) oppure \texttt{commitAsync(callback)} (asincrono).
+\end{itemize}
+
+\begin{lstlisting}[language=Java, caption={Consumer con disabilitazione Auto-Commit e Commit Manuale periodico}]
+Properties props = new Properties();
+props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+props.put(ConsumerConfig.GROUP_ID_CONFIG, "groupA");
+props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+
+try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+    consumer.subscribe(Collections.singletonList("topicA"));
+    int count = 0;
+    while (true) {
+        ConsumerRecords<String, String> records = consumer.poll(Duration.ofMinutes(5));
+        for (ConsumerRecord<String, String> rec : records) {
+            System.out.printf("[P%d@%d] %s -> %s%n",
+                rec.partition(), rec.offset(), rec.key(), rec.value());
+            count++;
+            if (count % 100 == 0) {
+                consumer.commitSync(); // Commit esplicito ogni 100 messaggi
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+\subsection{Amministrazione Programmatica dei Topic (\texttt{AdminClient})}
+Sebbene un topic venga creato automaticamente con $1$ partizione e $1$ replica alla prima scrittura, per sfruttare il parallelismo nei Consumer Group su un cluster (o su un singolo broker multi-partizione) occorre creare topic con più partizioni tramite la CLI oppure programmaticamente in Java con \texttt{AdminClient} (come nel modulo \texttt{TopicManager} del tutorial del corso):
+
+\begin{lstlisting}[language=Java, caption={Creazione programmatica di un Topic multi-partizione tramite AdminClient}]
+Properties adminProps = new Properties();
+adminProps.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+
+try (Admin admin = Admin.create(adminProps)) {
+    // 4 partizioni, replication factor = 1 (es. ambiente locale singolo broker)
+    NewTopic newTopic = new NewTopic("topicA", 4, (short) 1);
+    admin.createTopics(Collections.singletonList(newTopic)).all().get();
+}
+\end{lstlisting}
+
+---
+
+\section{Garanzie di Consegna, Transazioni e Log Compaction}
+
+\subsection{Le Tre Semantiche di Consegna e il Limite Teorico}
+Un sistema di messaggistica può offrire tre garanzie fondamentali in presenza di guasti tra mittente ($S$) e destinatario ($R$):
+\begin{enumerate}
+    \item \textbf{At-Most-Once} (\textit{Al più una volta}): Mai duplicati, ma possibili perdite. Se $S$ non riceve l'acknowledgment dopo un timeout, evita di ritrasmettere: qualora il pacchetto originario fosse andato perso prima di raggiungere $R$, l'evento è perduto definitivamente.
+    \item \textbf{At-Least-Once} (\textit{Almeno una volta}): Mai perdite, ma possibili duplicati. Se $S$ non riceve l'acknowledgment, ritrasmette; se $R$ aveva già elaborato il dato ma il suo ack si era perso prima del guasto, il messaggio verrà ricevuto ed elaborato due volte.
+    \item \textbf{Exactly-Once} (\textit{Esattamente una volta}): Il sistema si comporta come se ogni messaggio fosse recapitato ed elaborato esattamente una e una sola volta.
+\end{enumerate}
+
+Dalla teoria dei sistemi distribuiti, garantire la semantica *Exactly-Once* nel caso del tutto generale in presenza di guasti arbitrari è equivalente al problema del \textbf{Consenso Distribuito}, noto per essere teoricamente impossibile in reti asincrone non affidabili. Tuttavia, Apache Kafka realizza la semantica \textbf{Exactly-Once in pratica} scomponendo il flusso in due tratti e introducendo precise assunzioni architetturali.
+
+\subsection{Passo 1 (Producer $\to$ Broker): Idempotenza}
+Un'operazione è detta \textbf{idempotente} se la sua esecuzione ripetuta produce esattamente il medesimo effetto dell'esecuzione singola. Configurando \texttt{enable.idempotence=true}, il Producer allega a ogni messaggio un \textbf{Sequence Number} univoco e crescente (abbinato al Producer ID). Qualora il Producer non riceva l'ack per un timeout e ritrasmetta il messaggio, il Broker confronta il numero di sequenza ricevuto con quello già memorizzato, riconosce il duplicato e lo \textbf{scarta silenziosamente} senza appenderlo due volte al log. Questo garantisce la consegna *Exactly-Once* tra Producer e Cluster Broker a fronte di un minimo overhead di controllo sequenziale lato broker.
+
+\subsection{Passo 2 (Broker $\to$ Consumer): Transazioni Atomiche End-to-End}
+Il lato consumatore è più insidioso: un consumer preleva eventi (\texttt{poll}), li elabora e produce effetti collaterali (\textit{side effects}). Perché gli effetti risultino eseguiti esattamente una volta nonostante i crash, Kafka pone un'\textbf{assunzione fondamentale}:
+\begin{quote}
+\textbf{Tutti i risultati e gli effetti collaterali della computazione del Consumer devono rimanere all'interno di Kafka} (scritti in topic Kafka, non su database esterni o variabili volatili su cui Kafka non esercita alcun controllo).
+\end{quote}
+
+In Kafka, anche l'avanzamento della posizione di lettura di un consumer equivale a una scrittura su un topic interno (\texttt{\_\_consumer\_offsets}). Pertanto, in un flusso \textit{Read-Process-Write} (es. il componente \texttt{AtomicForward} che legge da \texttt{topicA} e inoltra a \texttt{topicB}), Kafka racchiude in un'unica \textbf{Transazione Atomica} sia tutte le scritture verso i topic di uscita sia l'avanzamento degli offset dei topic di ingresso:
+\begin{itemize}
+    \item Se la transazione va a buon fine (\texttt{commitTransaction()}), entrambi diventano visibili contemporaneamente.
+    \item Se interviene un guasto (\texttt{abortTransaction()}), né i risultati in uscita né l'avanzamento degli offset vengono confermati, consentendo al ripristino di rieseguire in sicurezza.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    pstep/.style={draw=black!80, rounded corners=3pt, minimum width=2.8cm, minimum height=0.75cm, font=\scriptsize\bfseries, align=center, fill=blue!6},
+    title/.style={font=\small\bfseries}
+]
+\node[title, anchor=east] at (-0.4, 2.0) {At-Most-Once:};
+\node[pstep] (amo1) at (1.3, 2.0) {1. \texttt{poll()}};
+\node[pstep, fill=orange!15] (amo2) at (4.7, 2.0) {2. \texttt{commitSync()}};
+\node[pstep] (amo3) at (8.1, 2.0) {3. Elabora / Invia};
+\draw[-{Stealth}, thick] (amo1) -- (amo2);
+\draw[-{Stealth}, thick] (amo2) -- (amo3);
+
+\node[title, anchor=east] at (-0.4, 0.7) {At-Least-Once:};
+\node[pstep] (alo1) at (1.3, 0.7) {1. \texttt{poll()}};
+\node[pstep] (alo2) at (4.7, 0.7) {2. Elabora / Invia};
+\node[pstep, fill=orange!15] (alo3) at (8.1, 0.7) {3. \texttt{commitSync()}};
+\draw[-{Stealth}, thick] (alo1) -- (alo2);
+\draw[-{Stealth}, thick] (alo2) -- (alo3);
+
+\node[title, anchor=east] at (-0.4, -0.6) {Exactly-Once:};
+\node[pstep, fill=green!12, minimum width=9.6cm] (eos) at (4.7, -0.6) {
+\texttt{beginTransaction()} $\to$ \texttt{send()} + \texttt{sendOffsetsToTransaction()} $\to$ \texttt{commitTransaction()}
+};
+\end{tikzpicture}
+\caption{Confronto tra i flussi operativi delle tre semantiche di consegna in Kafka.}
+\label{fig:kafka_delivery_semantics_it}
+\end{figure}
+
+Internamente, le transazioni sono coordinate da un \textbf{Transaction Coordinator} che registra lo stato di ciascuna transazione su un apposito log interno (\texttt{\_\_transaction\_state}) per tolleranza ai guasti. I messaggi scritti durante una transazione vengono fisicamente appesi ai topic subito, ma la loro visibilità ai consumer dipende dal parametro \texttt{isolation.level} impostato lato Consumer:
+\begin{itemize}
+    \item \texttt{read\_committed}: Il consumer legge \textbf{esclusivamente} i record appartenenti a transazioni confermate (\textit{committed}), scartando automaticamente qualsiasi messaggio di transazioni aperte o annullate (\textit{aborted}).
+    \item \texttt{read\_uncommitted} (default storico per prestazioni): Il consumer legge tutti i record presenti sul log indipendentemente dall'esito della transazione, rinunciando alle garanzie *Exactly-Once* in cambio della minima latenza.
+\end{itemize}
+
+\begin{lstlisting}[language=Java, caption={Pipeline End-to-End Exactly-Once (Pattern AtomicForward da Topic A a Topic B)}]
+// 1. Consumer: auto-commit disabilitato e isolamento read_committed
+consProps.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+consProps.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
+
+// 2. Transactional Producer: ID transazionale univoco (abilita anche idempotenza)
+prodProps.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "atomic-forwarder-tx-1");
+prodProps.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
+
+producer.initTransactions();
+consumer.subscribe(Collections.singletonList("topicA"));
+
+while (true) {
+    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(200));
+    if (!records.isEmpty()) {
+        try {
+            producer.beginTransaction();
+            Map<TopicPartition, OffsetAndMetadata> offsetsToCommit = new HashMap<>();
+
+            for (ConsumerRecord<String, String> r : records) {
+                producer.send(new ProducerRecord<>("topicB", r.key(), r.value()));
+                // Registra l'offset successivo da committare per ciascuna partizione
+                offsetsToCommit.put(
+                    new TopicPartition(r.topic(), r.partition()),
+                    new OffsetAndMetadata(r.offset() + 1)
+                );
+            }
+
+            // Committa gli offset letti ALL'INTERNO della stessa transazione di uscita
+            producer.sendOffsetsToTransaction(offsetsToCommit, consumer.groupMetadata());
+            producer.commitTransaction();
+        } catch (KafkaException e) {
+            producer.abortTransaction();
+        }
+    }
+}
+\end{lstlisting}
+
+\subsection{Log Compaction (\texttt{cleanup.policy=compact})}
+Poiché la semantica *Exactly-Once* impone di salvare lo stato computazionale all'interno dei topic Kafka, molti scenari applicativi manifestano una \textbf{semantica di aggiornamento} (\textit{update semantics}): l'arrivo di un nuovo record per una chiave $K$ rende obsoleti tutti i valori precedenti associati a $K$ (es. il saldo aggiornato di un conto o l'ultima lettura valida di un sensore). Conservare per sempre l'intera storia di tutti gli aggiornamenti intermedi sprecherebbe spazio disco inutilmente.
+
+La \textbf{Log Compaction} risolve il problema garantendo che Kafka mantenga almeno \textbf{l'ultimo valore più recente a granularità di chiave}:
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck3_slide_14.png}
+\caption{Meccanismo di Log Compaction: i record obsoleti vengono rimossi conservando solo il valore più recente per ogni chiave e mantenendo gli offset originali.}
+\label{fig:kafka_log_compaction_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_02/deck3_slide_15.png}
+\caption{Suddivisione fisica del log durante la compattazione: \textit{Log Tail} compattabile in background rispetto alla \textit{Log Head} attiva.}
+\label{fig:kafka_log_compaction_headtail_it}
+\end{figure}
+
+Operativamente, Kafka suddivide il log in due regioni:
+\begin{itemize}
+    \item \textbf{Head Log}: La porzione più recente in cui scrivono i producer e leggono attivamente i consumer; non viene toccata dalla compattazione.
+    \item \textbf{Tail Log}: I segmenti chiusi precedenti, scansionati periodicamente in background da un processo a basso impatto prestazionale che marca ed elimina i record obsoleti mantenendo invariati gli offset originali dei record superstiti (un record con valore \texttt{null} funge da \textit{tombstone} per cancellare la chiave).
+\end{itemize}
+
+---
+
+\section{Analisi Critica, Trade-off e Confronto con Akka}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\textbf{Dimensione} & \textbf{Effetto della Configurazione} & \textbf{Compromesso / Costo} \\
+\midrule
+\textbf{Numero di Partizioni} & Aumenta il grado massimo di parallelismo in un Consumer Group e la distribuzione su più broker. & Incrementa file aperti, dimensione dei metadati KRaft e tempo di elezione del Leader. \\
+\midrule
+\textbf{Garanzie EOS (\texttt{transactions} + \texttt{read\_committed})} & Assicura atomicità tra scritture di uscita e offset consumati anche su crash multipli. & Introduce round-trip aggiuntivi col Transaction Coordinator e attende il commit prima di rendere visibili i messaggi. \\
+\midrule
+\textbf{Commit Manuale vs Auto-Commit} & Il commit manuale post-elaborazione impedisce la perdita silenziosa di record in caso di crash. & Richiede gestione applicativa esplicita degli offset e idempotenza su eventuali riletture. \\
+\midrule
+\textbf{Vista Locale Replicata (Event-Driven)} & Elimina chiamate RPC sincrone e dipendenze di latenza verso microservizi terzi. & Introduce inconsistenza temporanea finché gli eventi di aggiornamento non vengono consumati. \\
+\bottomrule
+\end{tabularx}
+\caption{Analisi dei principali compromessi progettuali in Apache Kafka.}
+\label{tab:kafka_tradeoffs_it}
+\end{table}
+
+Nel quadro del corso NSDS, \textbf{Akka} e \textbf{Kafka} coprono ruoli complementari: Akka eccelle nell'esecuzione stateful fine-grained in memoria con tolleranza ai guasti guidata da alberi di supervisione (\textit{best-effort at-most-once}); Kafka funge invece da dorsale durevole e persistente su disco, ottimizzata per alto throughput sequenziale, disaccoppiamento temporale, replay dei flussi e semantiche transazionali *at-least-once* ed *exactly-once*.
+
+---
+
+\section{Domande di Ripasso (Stile Esame Politecnico di Milano)}
+
+\begin{enumerate}
+    \item \textbf{Quali sono le tre forme di disaccoppiamento offerte da un middleware event-based come Kafka rispetto a chiamate RPC sincrone? Quale compromesso introduce la replica locale di una vista dati (es. Shipping vs Customer)?} \\
+    \textit{Risposta:} Disaccoppiamento spaziale (i servizi non si conoscono), di sincronizzazione (nessun blocco sul mittente) e temporale (persistenza su log anche se il destinatario è offline). Sostituire una query sincrona con eventi di aggiornamento verso una vista locale elimina la latenza sincrona e i guasti a cascata, ma scambia la consistenza immediata per prestazioni e autonomia, introducendo una temporanea inconsistenza finché gli eventi di aggiornamento non sono consumati.
+
+    \item \textbf{In Kafka, le repliche Follower servono a distribuire il carico di lettura dei Consumer?} \\
+    \textit{Risposta:} No. Nella progettazione di base di Kafka la replicazione ha esclusivamente finalità di tolleranza ai guasti ($RF=N$ tollera $N-1$ broker guasti). Sia tutte le scritture sia tutte le letture dei client sono servite dalla replica Leader.
+
+    \item \textbf{Perché Kafka raggiunge un throughput superiore pur memorizzando tutto su disco anziché mantenere code solo in RAM?} \\
+    \textit{Risposta:} Perché utilizza log sequenziali append-only (evitando costosi seek casuali), evita la serializzazione/allocazione di oggetti in heap JVM lasciando la RAM alla Page Cache del sistema operativo (dove risiedono i dati recenti letti dai consumatori), adotta un modello Pull con offset salvati dal client (zero stato per-consumer nei broker) e impiega chiamate Zero-Copy (\texttt{sendfile}) dalla Page Cache alla NIC.
+
+    \item \textbf{Perché l'offset di lettura avanzato in Kafka può partecipare a una transazione atomica insieme ai messaggi di output, consentendo la semantica Exactly-Once End-to-End?} \\
+    \textit{Risposta:} Perché in Kafka gli offset di un Consumer Group vengono essi stessi memorizzati dentro un topic Kafka (\texttt{\_\_consumer\_offsets}). Di conseguenza, se tutti gli effetti collaterali dell'elaborazione sono scritti su topic Kafka (nessuno stato esterno), è possibile eseguire \texttt{send()} e \texttt{sendOffsetsToTransaction()} nella medesima transazione coordinata dal Transaction Coordinator, mentre i consumatori a valle impostano \texttt{isolation.level=read\_committed}.
+
+    \item \textbf{Che cosa accade a un messaggio precedentemente scritto nella porzione Tail del log durante la Log Compaction?} \\
+    \textit{Risposta:} Se nella porzione compattabile esiste un record successivo con la medesima chiave, il vecchio record viene marcato ed eliminato in background mantenendo almeno l'ultimo valore più recente per quella chiave, senza modificare gli offset originali dei record conservati né bloccare le operazioni attive sulla Head del log.
+\end{enumerate}

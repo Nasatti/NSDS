@@ -1,0 +1,143 @@
+package it.polimi.nsds.spark.lab.cities;
+
+import org.apache.spark.api.java.JavaRDD;
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Row;
+import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.streaming.StreamingQuery;
+import org.apache.spark.sql.streaming.StreamingQueryException;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeoutException;
+
+import static org.apache.spark.sql.functions.*;
+
+public class Cities {
+    private static final boolean useCache = true;
+    public static void main(String[] args) throws TimeoutException, IOException {
+        final String master = args.length > 0 ? args[0] : "local[4]";
+        final String filePath = args.length > 1 ? args[1] : "4_spark/lab/lab1/NSDS26_spark_lab1/";
+
+        final SparkSession spark = SparkSession
+                .builder()
+                .master(master)
+                .appName("SparkEval")
+                .getOrCreate();
+        spark.sparkContext().setLogLevel("ERROR");
+
+        final List<StructField> citiesRegionsFields = new ArrayList<>();
+        citiesRegionsFields.add(DataTypes.createStructField("city", DataTypes.StringType, false));
+        citiesRegionsFields.add(DataTypes.createStructField("region", DataTypes.StringType, false));
+        final StructType citiesRegionsSchema = DataTypes.createStructType(citiesRegionsFields);
+
+        final List<StructField> citiesPopulationFields = new ArrayList<>();
+        citiesPopulationFields.add(DataTypes.createStructField("id", DataTypes.IntegerType, false));
+        citiesPopulationFields.add(DataTypes.createStructField("city", DataTypes.StringType, false));
+        citiesPopulationFields.add(DataTypes.createStructField("population", DataTypes.IntegerType, false));
+        final StructType citiesPopulationSchema = DataTypes.createStructType(citiesPopulationFields);
+
+        //static: city, region
+        final Dataset<Row> citiesPopulation = spark
+                .read()
+                .option("header", "true")
+                .option("delimiter", ";")
+                .schema(citiesPopulationSchema)
+                .csv(filePath + "files/cities/cities_population.csv");
+
+        //static: id, city, population
+        final Dataset<Row> citiesRegions = spark
+                .read()
+                .option("header", "true")
+                .option("delimiter", ";")
+                .schema(citiesRegionsSchema)
+                .csv(filePath + "files/cities/cities_regions.csv");
+
+        if (useCache) {
+            citiesPopulation.cache();
+            citiesRegions.cache();
+        }
+
+        // TODO: add code here if necessary
+        final Dataset<Row> cities = citiesPopulation
+                .join(citiesRegions, citiesPopulation.col("city").equalTo(citiesRegions.col("city")))
+                .drop(citiesPopulation.col("city"));
+
+        if (useCache) {
+            cities.cache();
+        }
+
+        System.out.println("Cities dataset:");
+        cities.show();
+
+        System.out.println("Query Q1:");
+        final Dataset<Row> q1 = cities
+                .groupBy("region").sum("population");
+        q1.show();
+        
+
+        System.out.println("Query Q2:");
+        final Dataset<Row> q2 = cities
+                .groupBy("region")
+                .agg(
+                    count("id").as("numCities"),
+                    max("population").as("maxPop")
+                );
+
+        q2.show();
+
+        // JavaRDD where each element is an integer and represents the population of a city
+        //population prende la colonna 2 di citiesPopulation (popolazione) avendo tutti long
+        JavaRDD<Long> population = citiesPopulation.toJavaRDD().map(r -> (long) r.getInt(2));
+        // TODO: add code here to produce the output for query Q3
+
+        population.cache();
+        //somma a due a due tutti i numeri arrivando a un nuomero finale
+        long count = population.reduce((a, b) -> a + b);
+
+        int year = 0;
+        while (count < 100000000) {
+            year++;
+            //per ogni città calcola popolazione anno successivo(se>1000-->++1% altrimenti --1%)
+            population = population.map(p -> p > 1000 ? p + Math.round(p * 0.01) : p - Math.round(p * 0.01));
+            population.cache();
+            count = population.reduce((a, b) -> a + b);
+            System.out.println("Year: " + year + ", count: " + count);
+        }
+
+
+        // Bookings: the value represents the city of the booking
+        //dynamic: timestamp, value
+        final Dataset<Row> bookings = spark
+                .readStream()
+                .format("rate")
+                .option("rowsPerSecond", 100)
+                .load()
+                .withColumn("value", col("value").mod(3500));
+
+        final StreamingQuery q4 = bookings
+                .join(cities, col("value").equalTo(cities.col("id")))
+                .groupBy(
+                        window(col("timestamp"), "30 seconds", "5 seconds"),
+                        col("region")
+                )
+                .count()
+                .writeStream()
+                .outputMode("update")
+                .format("console")
+                .option("truncate", "false")
+                .start();
+
+        try {
+            q4.awaitTermination();
+        } catch (final StreamingQueryException e) {
+            e.printStackTrace();
+        }
+
+        spark.close();
+    }
+}

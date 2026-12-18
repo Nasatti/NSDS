@@ -1,0 +1,112 @@
+[
+    {
+        "id": "822eec29b8e650a1",
+        "type": "tab",
+        "label": "Flow 2",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "3c87d853c7ab75c5",
+        "type": "inject",
+        "z": "822eec29b8e650a1",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "120",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 90,
+        "y": 140,
+        "wires": [
+            [
+                "1d97759590f1d15f",
+                "ae24df86cd82efe1"
+            ]
+        ]
+    },
+    {
+        "id": "4240625fb299d75d",
+        "type": "debug",
+        "z": "822eec29b8e650a1",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 600,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "66bf8fef3b0fbf38",
+        "type": "debug",
+        "z": "822eec29b8e650a1",
+        "name": "debug 4",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 600,
+        "y": 200,
+        "wires": []
+    },
+    {
+        "id": "1d97759590f1d15f",
+        "type": "function",
+        "z": "822eec29b8e650a1",
+        "name": "function 2",
+        "func": "msg.payload = global.get(\"mean_tempc\");\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 140,
+        "wires": [
+            [
+                "4240625fb299d75d"
+            ]
+        ]
+    },
+    {
+        "id": "ae24df86cd82efe1",
+        "type": "function",
+        "z": "822eec29b8e650a1",
+        "name": "function 3",
+        "func": "msg.payload = global.get(\"mean_humidity\");\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 200,
+        "wires": [
+            [
+                "66bf8fef3b0fbf38"
+            ]
+        ]
+    }
+]

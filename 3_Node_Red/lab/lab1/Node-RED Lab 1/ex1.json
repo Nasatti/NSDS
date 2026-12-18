@@ -1,0 +1,121 @@
+[
+    {
+        "id": "06b49be3f59d2835",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "ea87d5c03b903cc3",
+        "type": "openweathermap",
+        "z": "06b49be3f59d2835",
+        "name": "Milan",
+        "wtype": "current",
+        "lon": "",
+        "lat": "",
+        "city": "Milan",
+        "country": "IT",
+        "language": "en",
+        "x": 310,
+        "y": 120,
+        "wires": [
+            [
+                "765df96b013a498b"
+            ]
+        ]
+    },
+    {
+        "id": "9c8bd1b7299a2e48",
+        "type": "inject",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "60",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 120,
+        "wires": [
+            [
+                "ea87d5c03b903cc3"
+            ]
+        ]
+    },
+    {
+        "id": "3bb071256e4ba132",
+        "type": "debug",
+        "z": "06b49be3f59d2835",
+        "name": "debug 3",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 640,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "765df96b013a498b",
+        "type": "function",
+        "z": "06b49be3f59d2835",
+        "name": "function 1",
+        "func": "var old_tempc = context.get('tempc');\nvar old_hum = context.get('humidity');\ncontext.set(\"tempc\", msg.payload.tempc);\ncontext.set(\"humidity\", msg.payload.humidity);\n\nvar ret = [null, null];\n\nif (old_tempc == null){\n    ret[0] = null;\n} else {\n    if(msg.payload.tempc > old_tempc){\n        ret[0] = {payload:\"high\"};\n    } else if (msg.payload.tempc == old_tempc) {\n        ret[0] = {\n            payload: \"equal\"};\n    } else {\n            ret[0] = {\n                payload: \"low\"};\n    }\n}\n\nif (old_hum == null) {\n    ret[1] = null;\n} else {\n    if (msg.payload.humidity > old_hum) {\n        ret[1] = {\n            payload: \"high\"};\n    } else if (msg.payload.humidity == old_hum) {\n        ret[1] = {\n            payload: \"equal\"};\n    } else {\n        ret[1] = {\n            payload: \"low\"};\n    }\n}\n\nreturn ret;\n\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 460,
+        "y": 120,
+        "wires": [
+            [
+                "3bb071256e4ba132"
+            ],
+            [
+                "117ccc4190b8d7bb"
+            ]
+        ]
+    },
+    {
+        "id": "117ccc4190b8d7bb",
+        "type": "debug",
+        "z": "06b49be3f59d2835",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 640,
+        "y": 160,
+        "wires": []
+    },
+    {
+        "id": "3d8bbad886588c90",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-openweathermap": "1.0.1"
+        }
+    }
+]

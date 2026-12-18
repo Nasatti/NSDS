@@ -1,0 +1,247 @@
+\chapter{Calcolo Distribuito ad Alte Prestazioni con MPI}
+
+\section{Calcolo ad Alte Prestazioni e Modello di Programmazione MPI}
+
+\subsection{Motivazioni: Carichi Compute-Intensive vs. Piattaforme Big Data}
+Mentre i motori Big Data come Apache Spark sono progettati per analisi \textit{data-intensive} su cluster generici con tolleranza ai guasti automatica e API dichiarative ad alto livello, le simulazioni scientifiche, i modelli fisici e l'algebra lineare numerica sono carichi \textit{compute-intensive} altamente sensibili alla latenza. Il protocollo \textbf{Message Passing Interface (MPI)} è uno standard portabile (implementato ad esempio da OpenMPI e MPICH) pensato per il calcolo parallelo ad alte prestazioni in C, C++ e Fortran.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_05/overview_comparison.png}
+\caption{Confronto architetturale tra piattaforme Big Data (es. Spark) e MPI.}
+\label{fig:mpi_comparison_it}
+\end{figure}
+
+MPI adotta l'astrazione \textbf{SPMD (Single Program, Multiple Data)} su un modello a \textbf{memoria distribuita}:
+\begin{itemize}
+    \item \textbf{Assenza di Memoria Condivisa}: ogni processo possiede uno spazio di indirizzamento privato; lo scambio di dati avviene esclusivamente tramite chiamate esplicite di message passing.
+    \item \textbf{Stesso Eseguibile, Percorsi Distinti}: il runtime avvia $P$ processi OS dello stesso binario compilato (\texttt{mpirun -np P ./prog}), distinti a runtime dal proprio identificatore intero chiamato \textbf{rank} ($0, 1, \dots, P-1$).
+    \item \textbf{Controllo a Basso Livello}: il programmatore controlla esplicitamente partizionamento dei dati, comunicazione, buffer in memoria e sincronizzazione, riducendo al minimo l'overhead di runtime.
+\end{itemize}
+
+\subsection{Struttura di un Programma, Communicator e Rank}
+Ogni programma MPI include \texttt{<mpi.h>} e racchiude tutte le chiamate MPI tra \texttt{MPI\_Init} e \texttt{MPI\_Finalize} (Figura~\ref{fig:mpi_structure_it}). I processi sono raggruppati in domini di comunicazione detti \textbf{communicator}. Il communicator predefinito \texttt{MPI\_COMM\_WORLD} include tutti i processi avviati. Ciascun processo interroga il proprio identificatore con \texttt{MPI\_Comm\_rank} e il numero totale di processi con \texttt{MPI\_Comm\_size}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_05/overview_structure.png}
+\caption{Ciclo di vita e struttura canonica di un programma MPI.}
+\label{fig:mpi_structure_it}
+\end{figure}
+
+\begin{lstlisting}[language=C, caption={Programma MPI minimale per scoprire rank e dimensione del communicator.}]
+#include <stdio.h>
+#include <mpi.h>
+
+int main(int argc, char** argv) {
+    MPI_Init(&argc, &argv);               // Inizializza l'ambiente MPI
+
+    int rank, size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank); // ID processo: 0 .. size-1
+    MPI_Comm_size(MPI_COMM_WORLD, &size); // Numero totale di processi
+
+    printf("Hello from process %d of %d\n", rank, size);
+
+    MPI_Finalize();                       // Rilascia le risorse MPI
+    return 0;
+}
+\end{lstlisting}
+
+\section{Comunicazione Point-to-Point}
+
+Le primitive point-to-point trasferiscono dati direttamente tra due processi appartenenti allo stesso communicator: un mittente e un destinatario (Figura~\ref{fig:mpi_p2p_it}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_05/p2p_communication.png}
+\caption{Passaggio di messaggi point-to-point tra due processi MPI.}
+\label{fig:mpi_p2p_it}
+\end{figure}
+
+\subsection{Firme, Tipi di Dato, Tag e Ordinamento}
+Le primitive bloccanti standard sono:
+\begin{itemize}
+    \item \texttt{MPI\_Send(const void* buf, int count, MPI\_Datatype datatype, int dest, int tag, MPI\_Comm comm)}
+    \item \texttt{MPI\_Recv(void* buf, int count, MPI\_Datatype datatype, int source, int tag, MPI\_Comm comm, MPI\_Status* status)}
+\end{itemize}
+
+Per garantire la portabilità tra architetture eterogenee (endianness, dimensione delle parole), MPI impone di specificare i \textbf{tipi elementari MPI} (\texttt{MPI\_INT}, \texttt{MPI\_FLOAT}, \texttt{MPI\_DOUBLE}, \texttt{MPI\_CHAR}, \texttt{MPI\_BYTE}). Ogni messaggio porta un intero \textbf{tag} per distinguere tipologie logiche diverse. Lato ricezione, \texttt{MPI\_ANY\_SOURCE} e \texttt{MPI\_ANY\_TAG} fungono da wildcard, mentre \texttt{MPI\_STATUS\_IGNORE} ignora i metadati quando non servono rank mittente, tag o lunghezza ricevuta.
+
+\paragraph{Garanzie di Ordinamento.} MPI garantisce l'\textbf{ordinamento FIFO per coppia}: due messaggi inviati in sequenza da $A$ verso $B$ con lo stesso tag arrivano a $B$ nell'ordine esatto di invio. Non esiste invece alcun \textbf{ordinamento globale} tra mittenti diversi ($A \to C$ rispetto a $B \to C$).
+
+\subsection{Semantica Bloccante vs. Non Bloccante e Deadlock}
+MPI offre quattro modalità principali per le comunicazioni point-to-point (Tabella~\ref{tab:mpi_p2p_modes_it}).
+
+\begin{table}[htbp]
+\centering
+\caption{Primitive di Comunicazione Point-to-Point in MPI e Semantica.}
+\label{tab:mpi_p2p_modes_it}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Primitiva} & \textbf{Modalità} & \textbf{Semantica di Completamento e Buffering} \\
+\midrule
+\texttt{MPI\_Send} & Standard bloccante & Ritorna quando \texttt{buf} è riutilizzabile; può bufferizzare payload piccoli o bloccarsi fino alla \texttt{MPI\_Recv} per payload grandi. \\
+\texttt{MPI\_Ssend} & Sincrona bloccante & Si blocca sempre finché il destinatario non invoca la \texttt{MPI\_Recv} corrispondente. \\
+\texttt{MPI\_Bsend} & Bufferizzata bloccante & Copia il payload in un buffer allocato dall'utente (\texttt{MPI\_Buffer\_attach}) e ritorna subito. \\
+\texttt{MPI\_Isend} / \texttt{MPI\_Irecv} & Non bloccante & Ritorna immediatamente un handle \texttt{MPI\_Request}; il buffer è sicuro solo dopo \texttt{MPI\_Wait} / \texttt{MPI\_Test}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Rischio di Deadlock.}
+Se il processo $0$ e il processo $1$ invocano entrambi una \texttt{MPI\_Send} bloccante verso l'altro prima di eseguire la rispettiva \texttt{MPI\_Recv} (Figura~\ref{fig:mpi_deadlock_it}), si verifica un \textbf{deadlock da attesa circolare} appena la dimensione del messaggio supera la soglia di buffering eager (o sempre con \texttt{MPI\_Ssend}). Le tre soluzioni standard sono:
+\begin{enumerate}
+    \item \textbf{Ordinamento Asimmetrico}: il rank $0$ invia e poi riceve, mentre il rank $1$ riceve e poi invia, spezzando il ciclo.
+    \item \textbf{Scambio Combinato}: \texttt{MPI\_Sendrecv} esegue invio e ricezione in modo atomico senza blocco circolare.
+    \item \textbf{Chiamate Non Bloccanti}: si avviano \texttt{MPI\_Isend} e \texttt{MPI\_Irecv}, completando poi con \texttt{MPI\_Waitall} (Figura~\ref{fig:mpi_nonblocking_it}).
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/p2p_deadlock.png}
+\caption{Deadlock causato da chiamate simmetriche bloccanti \texttt{MPI\_Send} prima di \texttt{MPI\_Recv}.}
+\label{fig:mpi_deadlock_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/p2p_nonblocking.png}
+\caption{Prevenzione del deadlock tramite primitive non bloccanti \texttt{MPI\_Isend} / \texttt{MPI\_Irecv} e \texttt{MPI\_Wait}.}
+\label{fig:mpi_nonblocking_it}
+\end{figure}
+
+\subsection{Ricezione Dinamica con \texttt{MPI\_Probe}}
+Quando il ricevente non conosce a priori la lunghezza del messaggio in arrivo, \texttt{MPI\_Probe(source, tag, comm, \&status)} attende l'intestazione del messaggio senza consumarlo dal buffer. Tramite \texttt{MPI\_Get\_count(\&status, datatype, \&count)} si ricava il numero di elementi, si alloca dinamicamente la memoria necessaria e si completa la lettura con \texttt{MPI\_Recv}.
+
+\section{Comunicazione Collettiva e Communicator}
+
+Le operazioni collettive coinvolgono contemporaneamente \textbf{tutti i processi} di un communicator. Ogni processo appartenente a \texttt{comm} deve invocare la primitiva collettiva nello stesso ordine per evitare deadlock collettivi.
+
+\subsection{Primitive di Sincronizzazione e Distribuzione Dati}
+\begin{itemize}
+    \item \textbf{\texttt{MPI\_Barrier(comm)}} (Figura~\ref{fig:mpi_barrier_it}): blocca ciascun processo finché tutti i membri di \texttt{comm} non raggiungono la barriera.
+    \item \textbf{\texttt{MPI\_Bcast(buf, count, datatype, root, comm)}} (Figura~\ref{fig:mpi_bcast_it}): replica gli stessi dati dal processo \texttt{root} a tutti gli altri processi di \texttt{comm}.
+    \item \textbf{\texttt{MPI\_Scatter(...)}} (Figura~\ref{fig:mpi_scatter_it}): suddivide un array presente su \texttt{root} in blocchi di uguale dimensione e ne invia uno a ciascun processo (incluso \texttt{root}). Per blocchi di dimensione variabile si usa \texttt{MPI\_Scatterv}.
+    \item \textbf{\texttt{MPI\_Gather(...)}} (Figura~\ref{fig:mpi_gather_it}): raccoglie un blocco da ciascun processo concatenandolo in ordine di rank presso \texttt{root} (\texttt{MPI\_Allgather} distribuisce il risultato completo a tutti).
+    \item \textbf{\texttt{MPI\_Reduce(sendbuf, recvbuf, count, datatype, op, root, comm)}} (Figura~\ref{fig:mpi_reduce_it}): applica un operatore associativo (\texttt{MPI\_SUM}, \texttt{MPI\_MAX}, \texttt{MPI\_MIN}, \texttt{MPI\_PROD}, \texttt{MPI\_LAND}, oppure operatori personalizzati tramite \texttt{MPI\_Op\_create}) elemento per elemento su tutti i processi, salvando il risultato su \texttt{root}. \textbf{\texttt{MPI\_Allreduce}} consegna invece il risultato ridotto a \textit{tutti} i processi, evitando una successiva \texttt{MPI\_Bcast}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_barrier.png}
+\caption{\texttt{MPI\_Barrier}: punto di sincronizzazione globale per tutti i processi di un communicator.}
+\label{fig:mpi_barrier_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_bcast.png}
+\caption{\texttt{MPI\_Bcast}: replica dei dati dal processo root verso tutti i processi.}
+\label{fig:mpi_bcast_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_scatter.png}
+\caption{\texttt{MPI\_Scatter}: partizionamento e distribuzione di blocchi dal processo root.}
+\label{fig:mpi_scatter_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_gather.png}
+\caption{\texttt{MPI\_Gather}: raccolta dei blocchi parziali verso il processo root.}
+\label{fig:mpi_gather_it}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_reduce.png}
+\caption{\texttt{MPI\_Reduce}: riduzione elemento per elemento verso il buffer del processo root.}
+\label{fig:mpi_reduce_it}
+\end{figure}
+
+\subsection{Sotto-Communicator con \texttt{MPI\_Comm\_split}}
+Quando una collettiva deve coinvolgere solo un sottoinsieme dei processi (es. righe o colonne di una griglia), \texttt{MPI\_Comm\_split(comm, color, key, \&newcomm)} partiziona \texttt{comm} in sotto-communicator disgiunti in base a \texttt{color}, ordinati per \texttt{key} (Figura~\ref{fig:mpi_comms_it}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_05/coll_communicators.png}
+\caption{Partizionamento di \texttt{MPI\_COMM\_WORLD} in sotto-communicator per operazioni collettive locali.}
+\label{fig:mpi_comms_it}
+\end{figure}
+
+\section{Trade-off Ingegneristici: Complessità, Latenza e Guasti}
+
+\begin{table}[htbp]
+\centering
+\caption{Complessità e Trade-off Architetturali delle Primitive MPI.}
+\label{tab:mpi_tradeoffs_it}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Aspetto} & \textbf{Complessità / Costo} & \textbf{Analisi Ingegneristica} \\
+\midrule
+Collettive ad Albero (\texttt{Bcast}, \texttt{Reduce}) & $O(\log P)$ passi di latenza & Netto vantaggio rispetto a un ciclo $O(P)$ di \texttt{MPI\_Send} dal processo 0. \\
+Point-to-Point vs. Collettive & Scambio locale vs. barriera globale & Preferire \texttt{Send}/\texttt{Recv} ai vicini quando cambiano solo i bordi; evitare \texttt{MPI\_Barrier} superflue. \\
+\texttt{Allreduce} vs. \texttt{Reduce} + \texttt{Bcast} & Singola fase collettiva & \texttt{MPI\_Allreduce} usa algoritmi ottimizzati (ring/butterfly) più veloci di due chiamate separate. \\
+Tolleranza ai Guasti & Nessuna integrata & MPI standard assume nodi affidabili: il crash di un processo termina l'intero job; servono checkpoint espliciti. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Domande di Ripasso e Soluzioni dei Laboratori (Politecnico di Milano)}
+
+\subsection{Domande Analitiche di Ripasso}
+\begin{enumerate}
+    \item \textbf{Deadlock e Dimensione del Buffer}: Perché due \texttt{MPI\_Send} simmetriche possono funzionare per 4 interi ma andare in deadlock per 100.000 interi?
+    \textit{Risposta}: \texttt{MPI\_Send} standard copia i messaggi piccoli in un buffer interno (eager) ritornando subito, mentre oltre una certa soglia passa a un protocollo rendezvous che blocca il mittente finché non viene invocata la \texttt{MPI\_Recv}.
+    \item \textbf{Seed Casuali in MPI}: Perché nelle simulazioni Monte Carlo si usa \texttt{srand(time(NULL) + rank)} invece di \texttt{srand(time(NULL))}?
+    \textit{Risposta}: Tutti i processi partono nello stesso secondo: senza sommare \texttt{rank}, genererebbero la stessa identica sequenza pseudocasuale vanificando il parallelismo.
+    \item \textbf{Minimizzare la Sincronizzazione}: Perché in \texttt{ants\_simulation} ogni processo mantiene un array locale ed esegue una sola \texttt{MPI\_Allreduce} per iterazione invece di fare \texttt{Scatter}/\texttt{Gather} ad ogni passo?
+    \textit{Risposta}: Le formiche non cambiano processo; scambiare solo la somma parziale (\texttt{1 double} per processo in $O(\log P)$) evita di spostare milioni di float in rete ad ogni iterazione.
+\end{enumerate}
+
+\subsection{Soluzioni Lab 1: Monte Carlo $\pi$, Guess Game e Linear Road}
+\begin{itemize}
+    \item \textbf{Monte Carlo $\pi$ (\texttt{monte\_carlo\_solution.c})}: Simulazione \textit{embarrassingly parallel}. Ogni processo genera $10^7$ punti casuali $(x,y) \in [0,1]^2$ con \texttt{srand(time(NULL) + rank)}, conta i punti con $x^2 + y^2 \le 1$ e somma i conteggi parziali con \texttt{MPI\_Reduce(\&count, \&sum, 1, MPI\_INT, MPI\_SUM, 0, MPI\_COMM\_WORLD)}. Il processo $0$ calcola $\pi = 4 \cdot \text{sum} / (N_{\text{per\_proc}} \cdot P)$.
+    \item \textbf{Guess Game (\texttt{guess\_solution.c})}: Gioco a round con leader dinamico. Tutti i processi inviano il proprio numero al \texttt{leader}; il leader raccoglie le risposte con \texttt{MPI\_Probe(MPI\_ANY\_SOURCE, MPI\_ANY\_TAG, ...)} + \texttt{MPI\_Recv(\&selected\_numbers[source], ...)}, calcola il vincitore unico (o $-1$ in caso di pareggio) e lo diffonde con \texttt{MPI\_Bcast(\&winner, 1, MPI\_INT, leader, MPI\_COMM\_WORLD)}.
+    \item \textbf{Simulatore Stradale 1D (\texttt{linear\_road\_solution.c})}: Decomposizione di dominio su $N=256$ segmenti divisi tra $P$ processi (\texttt{segments\_per\_proc = N / P}). Ogni iterazione aggiorna i segmenti \textbf{all'indietro} (dall'ultimo al primo) per evitare buffer temporanei: ogni rank $r < P-1$ invia le auto uscenti dal proprio ultimo segmento a $r+1$, e ogni rank $r > 0$ riceve in \texttt{segments[0]} da $r-1$ (pipeline priva di deadlock perché tutti inviano a destra prima di ricevere da sinistra). Ogni 10 iterazioni \texttt{MPI\_Reduce(..., MPI\_SUM, 0, ...)} stampa il totale delle auto presenti.
+\end{itemize}
+
+\subsection{Lab 2 (Stile Evaluation Lab): Simulazione Colonia di Formiche 1D}
+
+\paragraph{Testo del Problema.}
+Simulare $8 \times 10^6$ formiche in uno spazio 1D $[0, 1000]$ per $500$ iterazioni con $10$ fonti di cibo. Prima dell'iterazione 0, $P_0$ inizializza \texttt{food\_sources} e le posizioni delle formiche e le distribuisce. Ad ogni iterazione ogni formica si sposta di $F_1 + F_2$, dove $F_1 = 0.01 \cdot d_1$ attrae verso la fonte di cibo più vicina e $F_2 = 0.012 \cdot d_2$ attrae verso il centro della colonia (posizione media di tutte le formiche), minimizzando comunicazione e sincronizzazione.
+
+\paragraph{Soluzione Architetturale.}
+1. \textbf{Inizializzazione}: $P_0$ invia \texttt{food\_sources} ($10$ float) con \texttt{MPI\_Bcast} e distribuisce \texttt{all\_ants} in blocchi locali \texttt{my\_ants} di taglia \texttt{num\_ants / num\_procs} con \texttt{MPI\_Scatter}, liberando poi \texttt{all\_ants}.
+2. \textbf{Ciclo Iterativo}: Ad ogni iterazione, ciascun processo somma le posizioni delle proprie formiche ed esegue \texttt{MPI\_Allreduce(..., MPI\_DOUBLE, MPI\_SUM, ...)} per ottenere il \texttt{center} globale in un'unica operazione collettiva, aggiornando poi localmente \texttt{my\_ants} senza ulteriori comunicazioni.
+
+\begin{lstlisting}[language=C, caption={Simulazione Formiche — inizializzazione collettiva e passo iterativo.}]
+double compute_center(float* my_ants, int num_my_ants) {
+  double my_sum = 0;
+  for (int i = 0; i < num_my_ants; i++) {
+    my_sum += my_ants[i];
+  }
+  double global_sum = 0;
+  MPI_Allreduce(&my_sum, &global_sum, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  return global_sum / num_ants;
+}
+
+// Nel main():
+MPI_Bcast(food_sources, num_food_sources, MPI_FLOAT, 0, MPI_COMM_WORLD);
+MPI_Scatter(all_ants, num_my_ants, MPI_FLOAT,
+            my_ants, num_my_ants, MPI_FLOAT, 0, MPI_COMM_WORLD);
+if (rank == 0) free(all_ants);
+
+for (int iter = 0; iter < num_iterations; iter++) {
+  double center = compute_center(my_ants, num_my_ants);
+  for (int a = 0; a < num_my_ants; a++) {
+    float ant = my_ants[a];
+    float nearest_food = nearest_food_source(food_sources, ant);
+    float center_force = compute_force(ant, center, 0.012);
+    float food_force   = compute_force(ant, nearest_food, 0.01);
+    my_ants[a] = ant + center_force + food_force;
+  }
+}
+\end{lstlisting}

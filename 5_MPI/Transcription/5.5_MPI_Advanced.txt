@@ -1,0 +1,445 @@
+Hello everyone. Welcome to this second
+hands-on video on MPI.
+In this video we discuss collective
+communication.
+Okay, so as a first exercise for
+collective communication we see exercise
+five
+from the lectures.
+The exercise asks you to write a program
+that computes the average value over a
+large set of numbers.
+There's process P0 that's the one that
+creates the array and then scatters the
+array, distributes the array across all
+processes. Then each process
+individually computes the average on its
+portion of the array and then process P0
+gathers partial results and computes the
+final value.
+As usual, you can find a template of the
+solution on
+the main branch of the repository.
+I invite you to
+experiment with that, try to
+come up with your own solution and then
+you can check my solution under the
+solutions branch and
+we comment that together in the rest of
+this video.
+So here's the solution. There are some
+functions up here that are pretty
+intuitive and simple and we will not
+comment them but just use them.
+So as usual the process the
+program starts with initializing the
+environment and then each process gets
+its own rank within the communicator.
+The work communicator again is the
+communicator that includes all the
+processes that you start MPI on.
+So you get your own rank, your own own
+within the communicator and then number
+of processes that are part of the uh
+communicator for the world size.
+Then process P0 uh so the process with
+rank zero is the only one that executes
+these code here. So only the process
+with rank zero executes this code here
+and this code creates
+uh the global array the the main array
+that then needs to be split.
+Um the size of the array is uh um the of
+num elements per uh
+processor multiplied by uh the number of
+uh processes. So multiplied by uh the
+size of the communicator. Okay? So if we
+have uh
+10
+uh processes uh we multiply the number
+of elements per processors in this case
+1,000
+by 10 and we have an array of 10,000
+elements.
+Um
+then every process creates allocates a
+memory region to contain its portion of
+the array. Notice that all processes do
+that including the process with rank
+zero. Okay? Uh it will also participate
+to the computation and then there is the
+invocation of scatter. Invocation of
+scatter
+uh it's done by all processes in
+parallel and has different meanings for
+uh the sender and for all the other
+processes. So let's start from the
+sender. The sender uh you can refer to
+these uh
+three parameters here. So the sender is
+sending information that is stored in uh
+the global array. So this is the
+location in memory where uh the data to
+be sent is.
+Um
+and it is sending uh
+num elements per proc integers. So uh
+this is the number of integers that it
+is sending uh
+from the global array.
+Then uh
+all processes, including the sender,
+are receiving num elements per proc
+integers and they are storing that in
+the local array, okay?
+Uh the sender is process zero.
+Everyone is receiving only process zero
+is sending, second last parameter, and
+the communication takes place within the
+uh communicator world.
+Okay, at the end of this call, all
+processes, including process zero, have
+uh a uh
+portion of the array. So in particular,
+they have num element per proc integers.
+Uh so each of them has uh num element
+per proc integers inside the uh
+local array.
+So they compute the average on the local
+array and then only process P zero
+allocates a buffer to receive the
+partial results. So it needs to receive
+one float, one partial result, one
+float, one average for each uh
+process, including itself. So it's
+allocating uh word size uh floats.
+And then uh everyone invokes the gather.
+Again, gather uh there are some
+parameters that refer to uh the senders
+and some parameters that refer to the
+receiver. So in this case, the receiver
+is node zero, second last parameter. The
+communication is taking place on the
+communicator world, last parameter. And
+then uh
+the uh senders, so each and every
+process is sending one float that is
+stored in local average.
+Uh the uh receiver, process zero, is
+receiving one float from each and every
+process including itself and this float,
+all these floats will be stored in the
+gather buffer.
+Then
+process zero is computing the final
+average. So it's computing the final
+average starting from the partial
+averages
+and yeah, there is also some sequential
+code to check that the computation is
+correct
+and then we free all the memory
+allocations and we are done.
+Okay? So the important parts here are
+the scatter and gather
+procedures.
+They are invoked by all processes and
+they in the case of scatter there is a
+single sender, in this case process zero
+that is sending the the splitting
+the information across all processes. In
+the case of gather
+there is one receiver that is receiving
+information from all processes.
+Okay, so as a second exercise for
+collective communication we see exercise
+six from the slides.
+Here we have to write a program that
+filters large arrays of numbers. Process
+P zero broadcasts the number N. All
+other processes have their
+random array of numbers. They receive
+N and they filter the input array by
+retaining only those numbers that are
+multiples of N.
+Then process P zero receives the results
+from all other processes, so the
+filtered arrays, stores them into a
+single array and prints them out.
+So notice here the important part is
+that process P zero does not know how
+many messages it will receive from all
+other processes. So let's see
+how to solve this.
+Okay, so here is uh the solution uh in
+the
+main function we do as usual. we
+initialize the MPI environment and then
+each process gets its own rank within
+the communicator and the number of
+processes within the communicator and
+then
+process zero. So only the process with
+rank zero selects the number
+number
+of to to filter by. So we want to retain
+only elements in the arrays that are
+multiples of these numbers.
+Process zero selects these number and
+all the other
+processes create their local array and
+they will receive the number and filter
+the array by considering this number.
+How do they receive the number from
+process P zero using collective
+communication? So broadcast means
+that
+the sender is [clears throat] sending
+one
+integer that is stored in num in this
+variable to all other processes inside
+the communicator and all other processes
+inside the communicator are storing the
+value into variable num.
+So after this call all processes will
+have the number selected from process
+zero
+inside the local variable
+num.
+Then
+all processes except process zero, so
+all processes with rank greater than
+zero
+compute the filtered array and send it
+to the master. So let's see this
+function send filter results to master.
+So So the send filter result
+to master first
+the
+process so this is executed in parallel
+by all processes except process zero.
+So each process computes the number of
+elements
+that remain in the array after it has
+been filtered out.
+And it sends the number of elements to
+process zero. So here the process is
+sending to
+process zero a message with tag zero
+containing only one integer that is the
+number of results it will send, okay? So
+node is sending a given number of
+results to the master node so to the
+node with to the process with rank zero.
+Then if we need to send something so
+it's also possible that
+we have no results so we filtered out
+all the elements in the input array. If
+we do have some results to send then
+we
+get those results so get multiples takes
+out
+only the elements that need to be sent
+only the ones that are multiples of n
+from the original array and then we send
+them. So we send num multiples integers
+to process zero with tag zero inside the
+communicator world and the information
+is stored inside out.
+Notice that out
+is created within this function
+it's dynamically allocated within this
+function
+based on the number of elements that
+number of multiples
+that are in the original array. And at
+this point we can
+free the memory after sending because
+sending is a
+is a blocking call that blocks until we
+can reuse the input buffer. So we can do
+whatever we want with the input buffer
+including
+freeing up memory. Okay?
+So again each process first computes you
+can check the
+the code for these functions that those
+are pretty simple, but this function
+returns the number of elements
+to that remain in the array after
+filtering
+and we send this number to the process
+P0.
+And then if we
+have to send at least one result so if
+the
+element remaining elements are more than
+one are more than zero if multiples
+greater than zero
+we send them. So we use the get
+multiples function to get
+the filtered array.
+We send it and we
+free up memory.
+Okay?
+Okay, let's go back to the main.
+So in the main we said if my rank is
+greater than zero we do send filter
+result to master.
+Otherwise, okay, here is the code of the
+master is the code of process P0. So
+process P0 receives the results. Okay?
+So let's see this code master receive
+results.
+Master receive results does this.
+First it posts one receive
+for each other process
+in the communicator.
+Okay?
+So excluding process zero, it starts
+from one,
+it will execute this for loop exactly
+number of processes minus one, so
+without considering itself.
+And it will say, okay, I want to receive
+one integer,
+one integer
+from these processor, so from processor
+one, two, three, four, and then again
+for each and every process in the
+network excluding process zero, so
+excluding itself,
+any tag, here I could also say zero
+because we know that the tag is zero
+in the communicator world and we are
+ignoring the status.
+Okay, and then we are
+increasing the number of elements that
+we need to receive, okay? So basically
+this is a counter of the number of
+elements that we want to receive.
+So out size is the number of the
+elements that we want to receive. We
+increase it by the number that we
+receive and that will be used to
+allocate enough memory to receive all
+the messages,
+all the arrays from the other processes.
+And num receive instead is the number of
+processes
+that will send something, okay? So if
+the process replied with a number that
+is greater than zero, so he's saying I'm
+sending something, then I increase this
+counter. So num receive is the number of
+messages that I'm expecting. If there
+are
+five
+processors and three of them
+reply with a number that is greater than
+zero, so actually have results,
+later on I will need to receive uh three
+messages from three uh processes. The
+other two uh
+basically filtered out all elements and
+they will not send me a message.
+Okay.
+So after that I can create the output
+array.
+So of course uh if the uh size the the
+overall size is zero, I'm done.
+Otherwise I allocate uh enough memory
+for all the arrays, okay? Which is the
+sum of all the results that I have
+received from uh the the other
+processes.
+And then I'm ready to receive. So how do
+I receive? Um
+basically here uh first free ID is the
+location inside the uh
+result array is the first free uh
+location inside the this array. Okay? So
+at the beginning it is set to zero and
+then I post num receive receive. So I'm
+expecting this is the number of messages
+I'm expecting from other nodes.
+So I'm probing if there is any message
+out there for num receive times.
+I'm probing uh
+so I don't know in which order I will
+receive messages from other processes.
+So I'm okay
+with um messages from any other source
+and from any tag. Again here uh tag zero
+would be okay because I know that I'm
+receiving from for tag zero.
+And then uh
+so I will receive uh so once there is a
+message the probe will return
+uh the status will contain information
+about the message and in particular the
+number of the size of the message, so
+the number of integers
+that uh are stored inside the message.
+And so I can
+store in the
+result array
+starting from the position the first
+free position.
+I will receive count integers and store
+them in the result array starting from
+the free position.
+The sender will be the
+MPI source that is stored inside status.
+The tag will be the tag that is stored
+inside status and I am considering the
+communicator world. Okay, let's see this
+code again. I am expecting
+num receive results from other
+processes. I don't know in which
+specific order I will receive messages.
+So I don't wait for one specific source,
+but instead I probe for messages from
+any source. When there is a message, the
+probe returns and fills the value of
+status. Status will contain information
+about the the size of the message
+that I can retrieve using the MPI get
+count and will contain the source
+status. MPI source and the tag status.
+MPI tag. At that point I can start
+receiving.
+So in total what I did was to receive
+the
+number of message number of elements,
+number of integers that each other
+process is sending to process zero. I
+use this information for two reasons.
+First, the sum of all the elements will
+be the
+size of the array that I have to
+allocate to receive the results. Second,
+the number of
+replies that are not zero
+are the number of messages that I have
+to wait. I wait for those messages in a
+loop from any source because I I know
+from which source I will receive a
+message first.
+And
+and then I store into
+consecutive
+positions of the array what I receive
+from that specific process.
+Okay, let's go
+back to the code. So the master receives
+the results. So after this call master
+receive results the
+results array is filled with all the
+partial solutions. So the filtered
+arrays of the
+processes
+and so I can simply print them out
+and that's it. And then I have to simply
+free up all the
+memory.

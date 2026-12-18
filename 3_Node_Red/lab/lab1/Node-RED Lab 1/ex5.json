@@ -1,0 +1,140 @@
+[
+    {
+        "id": "e01ed67a82750b25",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "535f66e142b3dd35",
+        "type": "inject",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "60",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 120,
+        "y": 120,
+        "wires": [
+            [
+                "352a4b0faeddb47b"
+            ]
+        ]
+    },
+    {
+        "id": "352a4b0faeddb47b",
+        "type": "http request",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "https://currentuvindex.com/api/v1/uvi?latitude=45.4643&longitude=9.1895",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 330,
+        "y": 120,
+        "wires": [
+            [
+                "330355ad3af56a43"
+            ]
+        ]
+    },
+    {
+        "id": "330355ad3af56a43",
+        "type": "function",
+        "z": "e01ed67a82750b25",
+        "name": "Split and mean",
+        "func": "var now = {payload: msg.payload.now.uvi}\nlet today = new Date().toISOString().slice(0, 10);\nvar sum = 0;\nvar counter = 0;\nmsg.payload.forecast.forEach(function(obj) {\n    if(obj.time.slice(0,10) == today){\n        sum = sum+obj.uvi;\n        counter = counter + 1;\n    }\n});\nvar forecast = {payload: sum/counter};\nreturn [now, forecast];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 540,
+        "y": 120,
+        "wires": [
+            [
+                "07f20f86751581bb",
+                "1d8b21e6b95cee48"
+            ],
+            [
+                "07f20f86751581bb"
+            ]
+        ]
+    },
+    {
+        "id": "07f20f86751581bb",
+        "type": "debug",
+        "z": "e01ed67a82750b25",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 820,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "1d8b21e6b95cee48",
+        "type": "function",
+        "z": "e01ed67a82750b25",
+        "name": "Threshold",
+        "func": "var threshold = 2.1;\nif(msg.payload <= threshold){\n    return null;\n}\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 200,
+        "wires": [
+            [
+                "15b4f27dc8958e9d"
+            ]
+        ]
+    },
+    {
+        "id": "15b4f27dc8958e9d",
+        "type": "file",
+        "z": "e01ed67a82750b25",
+        "name": "",
+        "filename": "over_threshold.txt",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 830,
+        "y": 200,
+        "wires": [
+            []
+        ]
+    }
+]

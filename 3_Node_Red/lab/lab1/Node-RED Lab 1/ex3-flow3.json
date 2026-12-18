@@ -1,0 +1,75 @@
+[
+    {
+        "id": "78ddd2df8f6f9416",
+        "type": "tab",
+        "label": "Flow 3",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "6afc1f0f383894eb",
+        "type": "inject",
+        "z": "78ddd2df8f6f9416",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "120",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 170,
+        "y": 120,
+        "wires": [
+            [
+                "4db0cfbf21a1b195"
+            ]
+        ]
+    },
+    {
+        "id": "4db0cfbf21a1b195",
+        "type": "function",
+        "z": "78ddd2df8f6f9416",
+        "name": "Alert on Null",
+        "func": "var threshold = 10;\nvar mt = global.get(\"mean_tempc\");\nif( mt >= threshold) {\n    msg.payload = \"TempC alert\";\n    return msg;\n}\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 470,
+        "y": 120,
+        "wires": [
+            [
+                "7ede8303aac727dd"
+            ]
+        ]
+    },
+    {
+        "id": "7ede8303aac727dd",
+        "type": "debug",
+        "z": "78ddd2df8f6f9416",
+        "name": "debug 3",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 800,
+        "y": 120,
+        "wires": []
+    }
+]

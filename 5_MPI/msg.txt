@@ -1,0 +1,21 @@
+Dear students,
+
+the video lectures on MPI are now available: you can find the links in the updated course schedule.
+
+To be ready to experiment with MPI and solve the exercises that we will propose during the labs, you need to setup MPI on your machine and import a tutorial project. To do that, you need an MPI toolchain to compile and run MPI C programs. For instance, you can use the Open MPI implementation [https://www.open-mpi.org].
+
+On Linux, Open MPI is typically available in package managers (e.g., in Ubuntu, you can install the packages libopenmpi-dev and openmpi-bin)
+On mac OS, you can install the open-mpi package through Homebrew [https://brew.sh]
+On Windows, you can use WSL
+To check that your setup is working, clone the tutorial project from this repository [https://github.com/margara/NSDS_MPI_tutorial] and try to compile and run the hello world MPI example as follows:
+
+mpicc ./src/hello_world.c -o hello_world
+
+mpirun ./hello_world
+
+Should you have any questions or in case of troubles, please reply to this message.
+
+Best,
+
+Alessandro
+

@@ -1,0 +1,96 @@
+[
+    {
+        "id": "78ddd2df8f6f9416",
+        "type": "tab",
+        "label": "Flow 3",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "6afc1f0f383894eb",
+        "type": "inject",
+        "z": "78ddd2df8f6f9416",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "120",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 170,
+        "y": 120,
+        "wires": [
+            [
+                "af9dd3cce6a30f8b"
+            ]
+        ]
+    },
+    {
+        "id": "af9dd3cce6a30f8b",
+        "type": "file in",
+        "z": "78ddd2df8f6f9416",
+        "name": "",
+        "filename": "temp_mean.txt",
+        "filenameType": "str",
+        "format": "utf8",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "allProps": false,
+        "x": 380,
+        "y": 120,
+        "wires": [
+            [
+                "4db0cfbf21a1b195",
+                "7ede8303aac727dd"
+            ]
+        ]
+    },
+    {
+        "id": "4db0cfbf21a1b195",
+        "type": "function",
+        "z": "78ddd2df8f6f9416",
+        "name": "Alert on Null",
+        "func": "var threshold = 20;\nif(parseFloat(msg.payload) >= threshold) {\n    msg.payload = \"TempC alert\";\n    return msg;\n}\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 590,
+        "y": 120,
+        "wires": [
+            [
+                "7ede8303aac727dd"
+            ]
+        ]
+    },
+    {
+        "id": "7ede8303aac727dd",
+        "type": "debug",
+        "z": "78ddd2df8f6f9416",
+        "name": "debug 3",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 800,
+        "y": 120,
+        "wires": []
+    }
+]

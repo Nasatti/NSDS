@@ -1,0 +1,119 @@
+[
+    {
+        "id": "06b49be3f59d2835",
+        "type": "tab",
+        "label": "Ex0",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "ea87d5c03b903cc3",
+        "type": "openweathermap",
+        "z": "06b49be3f59d2835",
+        "name": "Milan",
+        "wtype": "current",
+        "lon": "",
+        "lat": "",
+        "city": "Milan",
+        "country": "IT",
+        "language": "en",
+        "x": 310,
+        "y": 120,
+        "wires": [
+            [
+                "9aee55ebde528acd",
+                "765df96b013a498b"
+            ]
+        ]
+    },
+    {
+        "id": "9c8bd1b7299a2e48",
+        "type": "inject",
+        "z": "06b49be3f59d2835",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 120,
+        "y": 120,
+        "wires": [
+            [
+                "ea87d5c03b903cc3"
+            ]
+        ]
+    },
+    {
+        "id": "9aee55ebde528acd",
+        "type": "debug",
+        "z": "06b49be3f59d2835",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 540,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "3bb071256e4ba132",
+        "type": "debug",
+        "z": "06b49be3f59d2835",
+        "name": "debug 3",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 760,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "765df96b013a498b",
+        "type": "function",
+        "z": "06b49be3f59d2835",
+        "name": "function 1",
+        "func": "var threshold = 12.1;\nvar ret = \"low\"\nif (msg.payload.tempc > threshold) {\n    ret = \"high\";\n}\nmsg.payload = ret;\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 540,
+        "y": 180,
+        "wires": [
+            [
+                "3bb071256e4ba132"
+            ]
+        ]
+    },
+    {
+        "id": "42b4bbcbf909d496",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-openweathermap": "1.0.1"
+        }
+    }
+]

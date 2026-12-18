@@ -1,0 +1,408 @@
+Hello everyone and welcome to the second
+lecture on MPI, the message passing
+interface.
+Today we discuss point-to-point
+communication primitives.
+Point-to-point primitives send a message
+from one single sender process to one
+single receiver process.
+MPI defines how the data is represented
+using data types,
+how the message receiver is identified
+using its rank, so the rank of the
+receiver inside the communicator,
+how
+the actual communication is implemented.
+We will see blocking and non-blocking
+calls, synchronous and asynchronous
+calls.
+Here is the basic structure of the
+procedures to send and receive a
+message.
+MPI Send is invoked by the sender.
+Data
+is a pointer to the memory location that
+contains the data to be sent.
+Count
+identifies the number of elements to
+send.
+Data type defines the types of the
+elements.
+We will discuss types later, but for
+instance,
+this may be an integer. So if you
+specify a count of 10 and the data type
+int,
+then you are sending 10 integers.
+The destination is the rank of the
+recipient in the specified communicator,
+which is the last parameter here.
+The tag here
+distinguishes between types of messages.
+For instance, an application may use
+zero as a tag in one phase of the
+program and one to identify
+communication in another phase.
+MPI Receive is invoked by receiver. It
+stores data in the memory location
+indicated by the data pointer, the first
+parameter here.
+Count and data type have the same
+semantics as in MPI send
+and indicate the length of the data to
+receive.
+Source and tag
+work as a requirement. The receiver will
+wait
+only for messages that come from the
+specified source and have the specified
+tag.
+The status returns information about the
+received request as we will better see
+in the next slides.
+As we said, MPI defines a set of data
+types for portability.
+This way, a program can be compiled on a
+different architecture and operating
+system and still work
+as it does not depend on
+platform-specific details regarding the
+representation of data like
+little-endian, big-endian, or other
+details.
+In practice, a specific MPI data type
+exists for basically every
+primitive type in C
+and then programs can also create their
+own structured data types through the
+usual constructs, so arrays,
+structs, and arbitrary composition of
+those.
+Here is a list of the primitive data
+types that you can use for
+communication.
+So you have short, int, long, the
+typical data types that you can find
+also in C.
+Let's now focus on
+recipients and message tags.
+As we said, in send primitives, the
+receiver is specified through its rank
+and communicator.
+Receive primitives also specify the
+expected sender,
+so the rank of the
+sender.
+And these can be set if needed to MPI
+any source to indicate that a message
+from any sender inside the communicator
+is okay.
+Similarly,
+message tags define classes on messages.
+A receiver
+indicates the expected tag and MPI any
+tag is a special tag that indicates that
+we are okay with messages regardless of
+their tag.
+Most MPI point-to-point procedures have
+a blocking version and a non-blocking
+version.
+So let's start from the blocking
+version.
+A blocking send only returns when it is
+safe to modify the buffer. So the area
+of memory where the data to be sent
+is stored.
+Notice that this does not imply that the
+data has been
+received by the recipient process.
+For instance, the data may have been
+copied in some intermediate buffers in
+the operating system, either in the
+sender machine or in the receiver
+machine, but still is not available in
+the receiver process.
+So a blocking send can be synchronous or
+asynchronous.
+Synchronous means that the data
+has also been received
+and acknowledged by the receiver. Okay?
+So it has been received by the receiving
+process.
+Asynchronous
+does not give this guarantee, but it is
+safe still safe to reuse the buffer.
+Okay?
+So blocking
+means that it is safe to reuse the
+buffer. Synchronous,
+you have a confirmation from the
+receiver. Asynchronous, still you don't
+have a confirmation from the receiver.
+Instead, a blocking receive only returns
+when the data has arrived and is ready
+to be used by the program. So that means
+that memory location indicated in the
+MPI receive procedure
+has been filled with the expected data.
+Non-blocking send and receive do not
+wait for any communication to happen.
+This enables executing further
+instructions while the communication
+takes place.
+It is not safe to modify the application
+buffer used to send and receive data
+until you are sure that the requested
+operation, either a send or a receive,
+has been completed. And there are
+special procedures, the wait procedures
+that are
+defined for this, for waiting until it's
+safe, until an operation completed.
+Here is a list of point-to-point
+procedures.
+So you have MPI send,
+which is the blocking asynchronous
+version of send. So blocking means it
+might block or buffer data.
+Asynchronous means we don't wait for a
+confirmation, for an acknowledgement
+from the recipient.
+I send is the non-blocking asynchronous
+version of send.
+S send is the blocking synchronous
+version of send. So you wait for a
+confirmation, wait for an
+acknowledgement.
+MPI receive is the blocking version of
+receive. MPI I receive is the
+non-blocking version.
+MPI send receive sends a message and
+posts a blocking receive
+before blocking on the send.
+This is useful in all situations where
+you have to send a message and wait for
+another one and avoid deadlocking. More
+on this later.
+MPI wait waits until an asynchronous
+call is completed.
+In In of ordering, MPI guarantees first
+in, first out order of messages between
+one sender and one receiver.
+So, more specifically, a sender S
+sends messages M one and M two to the
+same receiver R.
+R will receive first
+message M one and then message M two.
+So, in the same order in which they were
+sent by the sender S.
+If a receiver performs two receive
+calls, R one and R two,
+both looking for the same message, R one
+will receive the message before R two.
+So, looking for the same message, I mean
+looking for a message that comes from
+the same sender and with the same tag.
+The above rules only apply to send and
+receive operations that are submitted by
+the same thread, but this is by far the
+most common scenario in MPI programs.
+Mixing MPI and multithreading is very
+complex, also in terms of performance
+engineering, achieving higher
+performance by combining MPI and
+multithreading.
+And for this reason, it's not frequently
+used.
+There are no guarantees in the case of
+multiple threads.
+With synchronous calls,
+there is the risk of creating deadlocks.
+Consider the situation in this figure.
+There is process zero that sends to one
+and process one that sends to zero.
+Remember that we are talking about
+synchronous calls, so both processes
+wait for a confirmation.
+So, both sends will block the caller and
+will not be able, so the caller will not
+be able to invoke the subsequent
+receive. So both uh processes are
+blocked.
+Notice that in this situation also a
+standard asynchronous
+but still blocking um send is not safe
+as it may block until the used buffer
+can be reused, which may depend on some
+specific implementation detail.
+For instance, the operating system may
+not be able to copy the data and free
+the buffer for reuse, and so uh the send
+primitives are still blocked
+even if they are asynchronous.
+Deadlocks may appear in presence of
+multiple processes as well.
+For example, if you have circular
+dependencies.
+For instance, in this code we order
+processes by rank.
+Each process
+with rank my rank
+is sending to the next process
+with rank my rank plus one.
+The last one is sending to process zero,
+okay? So it's a circular um
+communication.
+Each one is sending to the next one in
+the ring. The last process is sending to
+uh process zero is a circular
+dependency.
+In this case, no process ever reaches
+the next line, the receive line, the
+last line in this slide.
+And so all the processes are blocked
+sending and no one can receive to unlock
+them.
+Here is another more subtle uh example
+of deadlock.
+Process zero sends two messages. So here
+is process zero sends two messages
+um
+to process one.
+The first message has tag one. The
+second message has tag two.
+Process one
+here in the else branch,
+uh waits um
+for the message with tag two first
+and then for the message with tag one.
+So process zero is blocked as no one is
+receiving the message with tag one.
+So um the process with rank one is
+blocked waiting for
+a message with tag two
+and instead uh the process zero is not
+sending the message with tag two because
+it is blocked waiting for a confirmation
+for uh the message with tag one.
+Non-blocking procedures are used to
+avoid deadlocks. Here process zero does
+not block after sending to one and
+process one does not block after sending
+to zero. So they are using the I send
+primitive and the I receive primitive
+uh which are non-blocking.
+So both processes will post the
+subsequent receive before waiting
+which guarantees process progress.
+The wait all procedure waits until
+asynchronous sends and asynchronous
+receives have completed.
+Here is a more complete example of code.
+Again, processes are organized in a
+circular way according to their rank.
+Each process sends
+a message
+with tag two
+to the previous process in the ring
+in the circle
+and the message with tag one to the next
+process in the ring
+symmetrically.
+Each process receives a message
+with tag one from the previous process
+and the message with tag two
+from the next
+uh process.
+All these procedures are asynchronous. I
+receive, I send.
+An asynchronous procedure takes in input
+an MPI request. Okay? So here we have an
+array of four requests and we are
+passing the first um position of the
+array to the first I receive, the second
+to the second one and so on and so
+forth.
+So all asynchronous procedures take in
+input an MPI request as the last
+parameter.
+The wait all waits until all the
+asynchronous procedures have completed.
+We use an array of four MPI requests,
+one for each invocation to indicate
+which invocations we need to wait for.
+So in this case we wait for all these
+four invocations.
+So far we only considered uh messages
+with known length. So the receiving
+process knew upfront the length
+of the messages it was receiving.
+A common situation in many protocols is
+that the length of messages is not known
+upfront.
+How can we deal with this situation?
+Basically there are two uh
+typical solutions. First one, the
+sending process first sends a message
+that includes only an integer that is
+the length of the next message.
+Second one, uh
+the receiver uses an MPI probe
+procedure.
+The MPI probe procedure checks the
+availability of a given message in the
+input buffer
+and then it fills an MPI status
+structure with information about the uh
+available message. The information
+includes the
+the tag, and the message size. The
+receiver then can use this information
+to post a suitable MPI receive.
+So while these slides provide an
+overview of the point-to-point
+communication, of course I abstracted
+away many interesting details.
+I suggest that you check the examples in
+the hands-on videos
+and you experiment with the code we
+present there.
+Here I propose some exercises that
+are discussed at least in part in the
+videos
+and you can try to solve these exercises
+or look at the solutions that we provide
+in the code repository.
+So first exercise
+you start from a simple code
+that presents a deadlock that is also
+available in the repository.
+In this exercise you have to try to
+avoid the deadlock using asynchronous
+communication if possible, non-blocking
+calls, or MPI send receive.
+As a second exercise, try to write a
+ping pong program.
+There are two processes. Process P0
+sends a message to process P1 with a
+number. Process P1 replies with an
+incremented number.
+Both processes stop when the number in
+the message overcomes a given value.
+As a third exercise, you can write a
+ring communication program.
+A set of processes are organized in a
+ring and exchange a token along the
+ring.
+The program terminates after a given
+number of iterations over the ring.
+As a final exercise, you can experiment
+with dynamic receiving.
+The code is in the probe.c file in the
+repository.
+So you can complete the exercise by
+writing the code of the receiver to
+query the variability of a message and
+get its characteristics, the sender, the
+tag, and the size of the message, and
+then receive the message and print it.

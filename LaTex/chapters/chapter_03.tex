@@ -1,0 +1,364 @@
+\chapter{Event-Driven Flows and IoT Integration with Node-RED}
+
+\section{JavaScript Primer for Node-RED}
+
+Node-RED runs on top of \textbf{Node.js} and uses \textbf{JavaScript} as its native scripting language inside \texttt{function} nodes. Understanding JavaScript's dynamic typing, scoping rules, and object model is essential to avoid subtle runtime bugs when manipulating messages.
+
+\subsection{Variables, Scoping, and Dynamic Typing}
+JavaScript is \textit{dynamically typed}: variables do not carry a static type; instead, types are associated with runtime values (\texttt{number}, \texttt{string}, \texttt{boolean}, \texttt{object}, \texttt{undefined}, \texttt{null}). Three declaration keywords exist:
+\begin{itemize}
+    \item \textbf{\texttt{var}}: function-scoped (or globally scoped), hoisted to the top of its enclosing function, and prone to accidental shadowing. Avoid in modern code.
+    \item \textbf{\texttt{let}}: block-scoped (\texttt{\{ ... \}}) and mutable. Preferred for loop counters and variables whose value changes.
+    \item \textbf{\texttt{const}}: block-scoped and immutable binding (the reference cannot be reassigned, though properties inside an object or array declared with \texttt{const} can still be mutated).
+\end{itemize}
+
+A critical pitfall in JavaScript is equality comparison:
+\begin{itemize}
+    \item \textbf{Loose equality (\texttt{==}, \texttt{!=})}: performs implicit type coercion (e.g., \texttt{"5" == 5} evaluates to \texttt{true}, and \texttt{null == undefined} is \texttt{true}).
+    \item \textbf{Strict equality (\texttt{===}, \texttt{!==})}: compares both value and type without coercion (e.g., \texttt{"5" === 5} is \texttt{false}). Always prefer \texttt{===} and \texttt{!==} in Node-RED \texttt{function} nodes.
+\end{itemize}
+
+\subsection{Functions, Arrays, Objects, and JSON}
+In JavaScript, functions are \textbf{first-class citizens}: they can be assigned to variables, passed as arguments (callbacks), and written as \textit{arrow functions} (\texttt{(x) => x * 2}). Arrays (\texttt{[1, 2, 3]}) are dynamic, zero-indexed collections supporting functional methods such as \texttt{.map()}, \texttt{.filter()}, \texttt{.push()}, and \texttt{String.prototype.split()}.
+
+Objects are unordered collections of key-value pairs (\texttt{\{ city: "Milan", temp: 18.5 \}}) whose properties can be read, added, or removed dynamically using dot notation (\texttt{obj.temp}), bracket notation (\texttt{obj["temp"]}), or \texttt{delete obj.prop}. JavaScript objects map directly to \textbf{JSON} (\textit{JavaScript Object Notation}):
+\begin{itemize}
+    \item \texttt{JSON.stringify(obj)} serializes an in-memory JavaScript object into a UTF-8 string for network transmission or file storage.
+    \item \texttt{JSON.parse(str)} deserializes a JSON string back into a manipulable JavaScript object.
+\end{itemize}
+
+\section{Node-RED Architecture and Execution Model}
+
+\subsection{Visual Dataflow Programming on Node.js}
+\textbf{Node-RED} is a browser-based visual programming tool built on \textbf{Node.js} for wiring together hardware devices, APIs, and online services. Applications are modeled as directed graphs called \textbf{flows}, following the \textbf{dataflow programming} paradigm:
+\begin{itemize}
+    \item \textbf{Nodes} represent self-contained processing units (black boxes with zero or more input ports and zero or more output ports).
+    \item \textbf{Wires} connect the output port of one node to the input port of another, carrying discrete JSON-like \textbf{messages}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{img/chapter_03/basics_palette.png}
+\caption{Node-RED editor workspace: node palette (left), flow canvas (center), and debug/info sidebar (right).}
+\label{fig:nodered_palette_en}
+\end{figure}
+
+Because Node-RED executes on the \textbf{single-threaded, event-driven, non-blocking I/O} event loop of Node.js:
+\begin{enumerate}
+    \item \textbf{Low Overhead and High I/O Concurrency}: thousands of concurrent network connections (HTTP, MQTT, UDP, WebSockets) are multiplexed on a single event loop without thread-creation overhead or lock contention.
+    \item \textbf{Single-Threaded Blocking Hazard}: CPU-intensive synchronous loops inside a \texttt{function} node block the entire Node.js event loop, stalling all other flows and incoming network events.
+\end{enumerate}
+
+\subsection{Node Categories and Flow Anatomy}
+Every node in the palette belongs to one of three functional categories (Figure~\ref{fig:nodered_node_types_en}):
+\begin{itemize}
+    \item \textbf{Input Nodes} (0 inputs, $\ge 1$ outputs): inject messages into a flow either on user click/timer (\texttt{inject}) or upon external events (\texttt{mqtt in}, \texttt{udp in}, \texttt{http in}, Telegram receiver).
+    \item \textbf{Processing Nodes} ($\ge 1$ inputs, $\ge 1$ outputs): transform, filter, route, or aggregate messages (\texttt{function}, \texttt{switch}, \texttt{change}, \texttt{template}, \texttt{json}, \texttt{delay}).
+    \item \textbf{Output Nodes} ($\ge 1$ inputs, 0 outputs): act as sinks that display messages (\texttt{debug}), write to disk (\texttt{file}), or transmit over the network (\texttt{mqtt out}, \texttt{udp out}, \texttt{http request} / response).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_flow_example1.png}
+\caption{Minimal Node-RED flow wiring an \texttt{inject} input node to a \texttt{debug} output node.}
+\label{fig:nodered_flow1_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_node_types.png}
+\caption{Classification of Node-RED nodes into Input, Processing, and Output nodes.}
+\label{fig:nodered_node_types_en}
+\end{figure}
+
+\subsection{Message Structure and Asynchronous Branching}
+A message in Node-RED is a JavaScript object conventionally named \texttt{msg}, containing:
+\begin{itemize}
+    \item \texttt{msg.payload}: the primary data carried by the message (primitive, array, object, or \texttt{Buffer}).
+    \item \texttt{msg.topic}: an optional string identifying the message subject (commonly used by MQTT and routing nodes).
+    \item \texttt{msg.\_msgid}: a unique identifier automatically assigned by the runtime for tracing.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/basics_async_exec.png}
+\caption{Asynchronous execution across parallel branches in Node-RED.}
+\label{fig:nodered_async_en}
+\end{figure}
+
+When a single output port is wired to multiple downstream nodes (Figure~\ref{fig:nodered_async_en}), the runtime schedules each branch asynchronously on the event loop. Crucially, Node-RED \textbf{clones} the \texttt{msg} object for all branches beyond the first (to prevent unintended side effects between parallel branches), while passing the original reference to one branch for efficiency.
+
+\section{Processing Nodes and Function Node Patterns}
+
+\subsection{Built-in Processing Nodes vs. Function Nodes}
+Before writing custom JavaScript, standard transformations can be expressed declaratively with built-in nodes:
+\begin{itemize}
+    \item \textbf{\texttt{change}}: sets, modifies, deletes, or moves properties on \texttt{msg}, \texttt{flow}, or \texttt{global}.
+    \item \textbf{\texttt{switch}}: routes incoming messages to different output ports based on property comparisons or regex rules.
+    \item \textbf{\texttt{template}}: formats strings (e.g., HTML, SQL, or human-readable alerts) using Mustache syntax such as \texttt{\{\{payload\}\}}.
+    \item \textbf{\texttt{json}}: converts seamlessly between JSON strings and JavaScript objects.
+\end{itemize}
+
+When arbitrary stateful logic, string parsing, or mathematical computation is required, the \textbf{\texttt{function}} node executes user-defined JavaScript on each incoming \texttt{msg} (Figure~\ref{fig:nodered_func_io_en}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/func_node_io.png}
+\caption{Anatomy of a \texttt{function} node: receiving \texttt{msg}, executing JavaScript, and returning one or more messages.}
+\label{fig:nodered_func_io_en}
+\end{figure}
+
+\subsection{Core Function Node Patterns}
+\begin{enumerate}
+    \item \textbf{Dropping a Message}: returning \texttt{null} halts propagation along that wire (useful for filtering out invalid inputs or threshold checks).
+    \item \textbf{Enriching or Overwriting \texttt{msg}}: mutating \texttt{msg.payload} or attaching custom metadata fields (e.g., \texttt{msg.city = "Milan"}) and executing \texttt{return msg;}.
+    \item \textbf{Multi-Output Routing}: configuring a \texttt{function} node with $N$ output ports and returning an array of length $N$, where \texttt{null} suppresses emission on unused ports (Figure~\ref{fig:nodered_multi_out_en}).
+    \item \textbf{Multi-Message Emission}: returning a nested array \texttt{[[msg1, msg2]]} sends multiple sequential messages out of a single port; alternatively, \texttt{node.send(msg)} dispatches messages asynchronously without waiting for the function to return.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/func_multi_output.png}
+\caption{Multi-output \texttt{function} node routing messages conditionally across separate output ports.}
+\label{fig:nodered_multi_out_en}
+\end{figure}
+
+\begin{lstlisting}[language=Java, caption={Multi-output routing and message dropping in a Function node.}]
+// Node configured with 2 outputs: [0] = high temp alert, [1] = normal log
+let tempC = msg.payload.tempc;
+if (tempC === undefined) {
+    return null; // Drop malformed message
+}
+if (tempC > 25) {
+    msg.payload = "ALERT: High temperature " + tempC + "C";
+    return [msg, null]; // Emit only on output 1
+} else {
+    return [null, msg]; // Emit only on output 2
+}
+\end{lstlisting}
+
+\section{State Management and Data Sharing}
+
+Because each message triggers a fresh invocation of a \texttt{function} node, local variables declared with \texttt{let} or \texttt{var} are destroyed as soon as the function returns. Maintaining state across executions (e.g., counters, moving averages, or deduplication caches) requires either \textbf{external file storage} or Node-RED's built-in \textbf{Context API}.
+
+\subsection{File-Based Persistence vs. Context Scopes}
+Using \texttt{file} (write/append) and \texttt{file in} (read) nodes allows state to survive process restarts and be inspected externally. However, as shown in the lecture counter example, wiring read-parse-increment-write cycles with file nodes is verbose and incurs disk I/O latency on every message.
+
+Node-RED provides an in-memory (and optionally pluggable persistent) key-value store across three hierarchical \textbf{context scopes}:
+\begin{itemize}
+    \item \textbf{Node Context (\texttt{context})}: private to a single \texttt{function} node instance. Ideal for local state such as the previous sensor reading:
+    \texttt{let prev = context.get("prevTemp"); context.set("prevTemp", curr);}
+    \item \textbf{Flow Context (\texttt{flow})}: shared among all nodes belonging to the same flow tab (e.g., sharing request counters between a Telegram handler and a periodic logger in the same tab).
+    \item \textbf{Global Context (\texttt{global})}: shared across all tabs in the entire Node-RED instance (e.g., cross-tab alerts or shared configuration tables).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/data_sharing_counter.png}
+\caption{Implementing a stateful counter cleanly using Node Context instead of file I/O.}
+\label{fig:nodered_context_en}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of Data Sharing Mechanisms in Node-RED.}
+\label{tab:nodered_context_en}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Mechanism} & \textbf{Visibility Scope} & \textbf{Default Persistence} & \textbf{Typical Use Case \& Trade-offs} \\
+\midrule
+Local Variables & Single invocation & None (ephemeral) & Temporary calculations within one message pass. \\
+\texttt{context.get/set} & Single node & Memory (lost on redeploy/restart unless configured) & Fast $O(1)$ per-node state (previous value, local cache). \\
+\texttt{flow.get/set} & Single flow tab & Memory (same as above) & Coordination between parallel branches in one tab. \\
+\texttt{global.get/set} & All flow tabs & Memory (same as above) & Application-wide shared state; higher risk of key collisions. \\
+\texttt{file} / \texttt{file in} & System-wide (OS) & Non-volatile (disk) & Audit logs, durable state across crashes; high I/O latency. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Redeploy and Fault-Handling Semantics.} By default, Node-RED uses the \texttt{memory} context store, meaning context data is lost when Node-RED restarts (and node context may be reset on full redeploy). To persist context across restarts without manual file nodes, \texttt{settings.js} can be configured with \texttt{localfilesystem} storage, which asynchronously flushes context updates to disk.
+
+\section{Networking in Node-RED: UDP and Serialization}
+
+\subsection{Data Serialization and JSON}
+When distributed Node-RED instances or heterogeneous IoT devices exchange structured data over a network, raw in-memory JavaScript objects cannot be transmitted directly because hosts may differ in endianness, word size, or runtime representation. \textbf{Serialization} converts structured objects into a platform-independent byte or text stream. Node-RED standardizes on \textbf{JSON} (\texttt{json} node, or \texttt{JSON.stringify} / \texttt{JSON.parse}) due to its human readability and native compatibility with JavaScript.
+
+\subsection{UDP Sockets in Node-RED}
+The \textbf{User Datagram Protocol (UDP)} provides a lightweight, connectionless, unreliable datagram transport service:
+\begin{itemize}
+    \item \textbf{Latency and Overhead}: zero connection setup (no handshake) and minimal 8-byte header, yielding minimal latency for periodic sensor telemetry.
+    \item \textbf{Delivery Semantics}: \textit{at-most-once} (best-effort) — packets may be lost, duplicated, or arrive out of order without retransmission.
+\end{itemize}
+
+Node-RED exposes two built-in nodes (Figure~\ref{fig:nodered_udp_en}):
+\begin{itemize}
+    \item \textbf{\texttt{udp in}}: listens on a specified local UDP port and emits incoming datagrams as \texttt{String} or \texttt{Buffer} payloads, attaching \texttt{msg.ip} and \texttt{msg.port} of the sender.
+    \item \textbf{\texttt{udp out}}: transmits \texttt{msg.payload} to a statically configured IP/port or dynamically to \texttt{msg.ip} and \texttt{msg.port}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/udp_example.png}
+\caption{Sending and receiving UDP datagrams in Node-RED.}
+\label{fig:nodered_udp_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/udp_json.png}
+\caption{Serializing structured JavaScript objects as JSON strings over UDP.}
+\label{fig:nodered_udp_json_en}
+\end{figure}
+
+\section{Networking in Node-RED: MQTT and Publish/Subscribe}
+
+\subsection{The Publish/Subscribe Paradigm}
+Unlike point-to-point UDP or HTTP, \textbf{Publish/Subscribe (Pub/Sub)} decouples data producers (\textbf{Publishers}) from data consumers (\textbf{Subscribers}) through an intermediary \textbf{Message Broker} (Figure~\ref{fig:nodered_mqtt_pubsub_en}). This introduces three forms of decoupling:
+\begin{itemize}
+    \item \textbf{Space Decoupling}: publishers and subscribers do not need to know each other's IP addresses or ports.
+    \item \textbf{Time Decoupling}: publishers and subscribers do not need to be online simultaneously (when using persistent sessions or retained messages).
+    \item \textbf{Synchronization Decoupling}: publishers are not blocked while subscribers process messages.
+\end{itemize}
+
+Communication shifts from \textit{address-centric} to \textit{data-centric}: messages are routed by \textbf{hierarchical topics} (e.g., \texttt{iot/building21/temperature}). Subscribers can use MQTT wildcards: \texttt{+} matches a single hierarchy level (e.g., \texttt{iot/+/temperature}), while \texttt{\#} matches any number of trailing levels (e.g., \texttt{iot/building21/\#}). The architectural trade-off is that the broker becomes a central coordination point (potential bottleneck and single point of failure unless clustered).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_pubsub.png}
+\caption{Publish/Subscribe architecture with a central broker decoupling producers and consumers.}
+\label{fig:nodered_mqtt_pubsub_en}
+\end{figure}
+
+\subsection{MQTT Protocol and Quality of Service (QoS)}
+\textbf{MQTT} (\textit{Message Queuing Telemetry Transport}) is a lightweight, payload-agnostic Pub/Sub protocol running over TCP, widely used in IoT and integrated natively into Node-RED via \texttt{mqtt in} and \texttt{mqtt out} nodes (Figure~\ref{fig:nodered_mqtt_example_en}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_example.png}
+\caption{Publishing and subscribing to topics using \texttt{mqtt out} and \texttt{mqtt in} nodes.}
+\label{fig:nodered_mqtt_example_en}
+\end{figure}
+
+MQTT supports three \textbf{Quality of Service (QoS)} levels governing delivery guarantees between client and broker (Figure~\ref{fig:nodered_mqtt_qos_en}):
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_qos.png}
+\caption{MQTT QoS handshake protocols: QoS 0 (at-most-once), QoS 1 (at-least-once), and QoS 2 (exactly-once).}
+\label{fig:nodered_mqtt_qos_en}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{MQTT Quality of Service (QoS) Trade-offs.}
+\label{tab:mqtt_qos_en}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{2.1cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{QoS} & \textbf{Guarantee} & \textbf{Control Messages} & \textbf{Latency} & \textbf{Failure \& Duplicate Behavior} \\
+\midrule
+\textbf{0} & At-most-once & 1 (\texttt{PUBLISH}) & Lowest & Fire-and-forget; message lost if TCP connection drops. \\
+\textbf{1} & At-least-once & 2 (\texttt{PUBLISH}, \texttt{PUBACK}) & Medium & Sender retries until \texttt{PUBACK} arrives; duplicates possible on ACK loss. \\
+\textbf{2} & Exactly-once & 4 (\texttt{PUBLISH}, \texttt{PUBREC}, \texttt{PUBREL}, \texttt{PUBCOMP}) & Highest & 4-way handshake guarantees no loss and no duplicates; highest overhead. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Additional reliability features include \textbf{Persistent Sessions} (\texttt{cleanSession = false}, causing the broker to buffer missed QoS 1/2 messages while a subscriber is offline), \textbf{Retained Messages} (the broker stores the last message on a topic and delivers it immediately to new subscribers), and \textbf{Last Will and Testament (LWT)} (a message published automatically by the broker if a client disconnects unexpectedly).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_03/mqtt_sensor_community.png}
+\caption{Real-world MQTT JSON payload from the \textit{Sensor.Community} environmental monitoring feed.}
+\label{fig:nodered_sensor_comm_en}
+\end{figure}
+
+\section{Review Questions and Exam / Evaluation Lab Problem Solutions (Politecnico di Milano)}
+
+\subsection{Analytical Review Questions}
+\begin{enumerate}
+    \item \textbf{Event Loop Blocking}: Why must long-running synchronous loops be avoided inside a Node-RED \texttt{function} node?
+    \textit{Answer}: Node-RED runs on Node.js's single-threaded event loop; a blocking loop stalls all flows, timers, and network I/O across the entire runtime.
+    \item \textbf{Context Scopes vs. Files}: When should you prefer \texttt{flow.get/set} over \texttt{file} nodes?
+    \textit{Answer}: When sharing frequently updated state across nodes in the same tab without incurring disk I/O latency on every message, provided in-memory persistence (or configured \texttt{localfilesystem} context storage) satisfies durability requirements.
+    \item \textbf{MQTT QoS Trade-offs}: A battery-powered sensor reports temperature every 5 seconds. Which QoS level is most appropriate?
+    \textit{Answer}: QoS 0 (or QoS 1 if occasional loss is unacceptable); QoS 2's 4-way handshake adds unnecessary latency, memory, and energy overhead for frequent periodic readings.
+\end{enumerate}
+
+\subsection{Lab 1 & Lab 2 Key Patterns}
+\begin{itemize}
+    \item \textbf{Lab 1 — Context-Based Moving Average (\texttt{ex3-flow1.json})}: A \texttt{function} node stores previous temperature and humidity readings in \texttt{context} and publishes the running mean to \texttt{global} so separate tabs can print the mean every 2 minutes and raise alerts above $10^\circ\text{C}$ without file I/O.
+    \item \textbf{Lab 2 — Telegram Bot Pitfall (\texttt{exercise5-2.json})}: When replying to an inbound message from \texttt{node-red-contrib-chatbot}, reusing the incoming \texttt{msg} object requires cleaning inbound metadata (\texttt{delete msg.ts; delete msg.transport; msg.payload.inbound = false; msg.payload.fallback = null;}) or using a dedicated \texttt{chatbot-message} (Text) node so the Telegram Sender recognizes it as an outbound reply.
+\end{itemize}
+
+\subsection{Evaluation Lab 2023: OpenWeather Telegram Bot}
+
+\paragraph{Problem Statement.}
+Implement a Telegram bot in Node-RED supporting two queries on OpenWeather 5-day/3-hour forecast data for \textbf{Milan} or \textbf{Rome} in \textbf{1 day} or \textbf{2 days}: (i) weather forecast description (\texttt{payload[x].weather[0].description}), and (ii) expected wind speed (\texttt{payload[x].wind.speed}). For every query, the bot must also report whether the forecast changed since the last time the exact same query was asked (regardless of the user). Every minute, the bot must overwrite a local \texttt{log.txt} file with the count of queries of each type served in the last minute.
+
+\paragraph{Architectural Solution.}
+The solution (Figure~ref: \texttt{flows.json} from Group 29) decomposes cleanly into two parallel flows within a single tab:
+\begin{enumerate}
+    \item \textbf{Query Processing Flow}:
+    \texttt{Telegram Receiver} $\to$ \texttt{Parser} (3-output \texttt{function} node validating \texttt{[milan|rome] [forecast|wind] [1 day|2 days]} and routing to Milan OpenWeather, Rome OpenWeather, or an Error Text node) $\to$ \texttt{OpenWeather} (forecast mode) $\to$ \texttt{Filter} (\texttt{function} node extracting \texttt{payload[8]} for +24h or \texttt{payload[16]} for +48h, updating \texttt{flow} counters, and checking \texttt{context} keyed by \texttt{type\_city\_dt} for value changes) $\to$ \texttt{Output} (Text node) $\to$ \texttt{Telegram Sender}.
+    \item \textbf{Periodic Logging Flow}:
+    \texttt{Inject} (every 60s) $\to$ \texttt{Reset \& format log} (reads \texttt{flow.get("windspeed")} and \texttt{flow.get("forecast")}, formats \texttt{msg.payload}, resets both counters to 0) $\to$ \texttt{Write log.txt} (\texttt{file} node with \texttt{overwriteFile = "true"}).
+\end{enumerate}
+
+\begin{lstlisting}[language=Java, caption={Evaluation Lab 2023 — Parser node (3-output routing).}]
+let parameters = msg.payload.content.toLowerCase().split(" ");
+if (parameters.length === 4) {
+    if ((parameters[2] === "1" && parameters[3] === "day") ||
+        (parameters[2] === "2" && parameters[3] === "days")) {
+        if (parameters[1] === "wind" || parameters[1] === "forecast") {
+            if (parameters[0] === "milan") {
+                return [msg, null, null]; // Output 1 -> Milan OpenWeather
+            } else if (parameters[0] === "rome") {
+                return [null, msg, null]; // Output 2 -> Rome OpenWeather
+            }
+        }
+    }
+}
+return [null, null, msg]; // Output 3 -> Error message
+\end{lstlisting}
+
+\begin{lstlisting}[language=Java, caption={Evaluation Lab 2023 — Filter node (extraction, flow counters, and change detection).}]
+let time, day, type, result;
+let changed = "";
+
+if (msg.originalMessage.text.toLowerCase().indexOf("1 day") !== -1) {
+    day = "tomorrow";
+    time = msg.payload[8];   // 8 * 3h = 24h
+} else if (msg.originalMessage.text.toLowerCase().indexOf("2 days") !== -1) {
+    day = "in two days";
+    time = msg.payload[16];  // 16 * 3h = 48h
+}
+
+if (msg.originalMessage.text.toLowerCase().indexOf("wind") !== -1) {
+    type = "windspeed";
+    result = time.wind.speed;
+} else if (msg.originalMessage.text.toLowerCase().indexOf("forecast") !== -1) {
+    type = "forecast";
+    result = time.weather[0].description;
+}
+
+// Update per-minute query counter in Flow Context
+if (!flow.get(type)) {
+    flow.set(type, 0);
+}
+flow.set(type, flow.get(type) + 1);
+
+// Check whether the forecast changed since the last identical query
+let context_key = type + "_" + msg.location.city + "_" + time.dt;
+if (context.get(context_key) && context.get(context_key) !== result) {
+    changed = "It changed since the last time I was asked!";
+} else if (context.get(context_key)) {
+    changed = "It is the same as the last time I was asked!";
+}
+context.set(context_key, result);
+
+msg.day = day;
+msg.type = type;
+msg.result = result;
+msg.changed = changed;
+return msg;
+\end{lstlisting}

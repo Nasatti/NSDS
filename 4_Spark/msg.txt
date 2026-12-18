@@ -1,0 +1,19 @@
+Dear students,
+
+
+the video lectures on Apache Spark are now available: you can find the links in the updated course calendar.
+
+To be ready to experiment with Apache Spark and solve the exercises that we will propose during the labs, you need to setup Apache Spark on your machine and import a tutorial project.
+
+To do that, please follow the following steps:
+
+Download Spark release 4.3.0 from https://spark.apache.org/downloads.html
+Check that it works in your setup by running the examples as discussed in the video lectures, available at: https://github.com/margara/NSDS_spark_tutorial
+
+For a distributed deployment, you can either run the components on your machine (or on any other virtual or physical machine you may have access to) or use docker containers, as discussed in the videos
+During the labs, we'll modify and extend the project. Should you have any questions or in case of troubles, please reply to this message.
+
+
+Best,
+
+Alessandro

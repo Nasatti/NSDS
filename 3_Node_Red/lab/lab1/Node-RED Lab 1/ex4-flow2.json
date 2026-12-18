@@ -1,0 +1,75 @@
+[
+    {
+        "id": "822eec29b8e650a1",
+        "type": "tab",
+        "label": "Flow 2",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "3c87d853c7ab75c5",
+        "type": "inject",
+        "z": "822eec29b8e650a1",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "240",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 140,
+        "wires": [
+            [
+                "33fe43dd5a133350"
+            ]
+        ]
+    },
+    {
+        "id": "33fe43dd5a133350",
+        "type": "file in",
+        "z": "822eec29b8e650a1",
+        "name": "",
+        "filename": "pollen.txt",
+        "filenameType": "str",
+        "format": "lines",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "allProps": false,
+        "x": 320,
+        "y": 140,
+        "wires": [
+            [
+                "351b80979b35525b"
+            ]
+        ]
+    },
+    {
+        "id": "351b80979b35525b",
+        "type": "debug",
+        "z": "822eec29b8e650a1",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 480,
+        "y": 140,
+        "wires": []
+    }
+]

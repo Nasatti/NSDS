@@ -1,0 +1,364 @@
+Hello everyone.
+Welcome to the first hands-on video on
+MPI. In this video, we see how to set up
+your environment and we start
+experimenting with point-to-point
+communication primitives.
+So to experiment with MPI, the first
+thing that you have to do is to
+set up your environment to compile and
+run MPI programs.
+You can find detailed instructions on
+how to do so on the website of the
+course.
+For Linux, you can rely on your package
+manager.
+For Mac, probably the best idea is to
+also rely on a package manager such as
+Homebrew.
+For Windows, you can use the Windows
+subsystem for Linux.
+Then you can download the repository
+that I already created for you and
+that's this one, Margara and SDS MPI
+tutorial.
+So let's do that.
+We clone.
+Okay, and here
+under
+source code, we can find all our
+programs.
+So the first program that we consider is
+the Hello World program that we have
+also seen during the lectures.
+Here we initialize the MPI environment
+and we finalize the MPI environment at
+the beginning and at the end of our
+program. And remember that everything
+that takes place between init and
+finalize is executed in parallel on each
+and every processor that you start your
+program with.
+In this case,
+the code is pretty simple, so we use the
+MPI comm size
+procedure to obtain the size of the so
+the number of processor
+processors within this communicator and
+the communicator is MPI com world which
+is the largest communicator is the
+communicator that includes all the
+processes
+that you started your program with.
+Then each process gets its own rank in
+the communicator
+and then it gets its own name which is
+implementation dependent and then we
+print out the name and the rank and the
+count.
+So let's see how to compile this program
+and how to run it using MPI.
+To compile it we use MPICC
+we pass the source code
+and then we can say minus O to have to
+give the name of the
+binary executable.
+Now to run it we can do that using MPI
+run
+hello by default it executes
+it creates one
+process for each
+core available on your machine. So in
+this case I have 10 cores and here are
+10 processors each of them printing
+something in a random order so it's not
+guaranteed the order in which the
+processors are executed.
+Okay let me show you how to run the
+hello world program on a real
+distributed environment. To do so I
+already set up two Linux machines. One
+is software lab one so let me SSH to
+software lab solar one
+and here I have the
+project
+and then I already compiled the hello
+world program.
+Then I can SSH to a different machine,
+which is solar three, software lab
+three. So SSH solar three. To make
+everything work,
+you need to have
+basically the same version of MPI. So
+all the libraries need to be the same.
+You need to have your executable that is
+exactly the same executable in the same
+position in the file system. In this
+case, under my home directory and under
+NSDS MPI tutorial. And then you need to
+be able to SSH from one machine to the
+other without password as I'm doing
+here. So let's check that everything is
+correct.
+Yes, it is.
+So I'm under my home
+NSDS MPI tutorial and I have the hello
+world program, which is exactly the same
+I had on
+software lab one. So now let me
+get out of
+software lab three. So now I'm on
+software lab one and I can run MPI run.
+I can select the number of processor NP
+20 because I have 12 cores on software
+lab one and eight cores on software lab
+three. So in total 20. And I can say
+minus minus host. So please run on these
+hosts.
+On software lab one, please run 12
+processors. On software lab three,
+please run eight processors and run the
+program that is called hello world.
+And that works. So you can see that here
+you have the first 12
+processors
+on solar one and then the other eight
+processors on solar three.
+>> So the second program we analyze is the
+receive.c file. Here we are analyzing
+how MPI behaves when we post a blocking
+receive. So let's see what happens.
+All processor with a rank greater than
+zero inside the work communicator wait
+for one message from the process with
+rank zero. So let's see how to read
+this. So there is a procedure MPI
+receive, so it's a blocking receive. So
+the
+caller is blocked until we receive the
+message.
+We want the message to come from zero,
+so to come this the sender come from
+process zero.
+Any tag is okay for us.
+We are considering the work
+communicator. We are ignoring the
+status,
+the return status of the MPI receive.
+And we are waiting for a message that
+contains
+one element of type integer.
+Okay, so apparently this is a blocking
+receive, so we should expect all
+processors just to wait indefinitely
+because the process zero just
+terminates. So there is no else
+here. So the process with rank zero
+doesn't do anything. So they should be
+waiting forever. Let see what happens.
+So if we I already compiled it. So if we
+run the receive
+process,
+okay, so here we are all blocked. But if
+we look at the resources,
+we see that
+the
+processes are occupying 99% so basically
+100% of my CPU.
+What's going on here? So what happens is
+that
+MPI tries to maximize the use of
+resources. It doesn't want to wait
+for
+communication. So the communication, the
+the receive
+procedure is implemented as
+busy wait.
+So the process continuously
+asks for new bytes from the network.
+Okay, the next program we analyze is the
+one called deadlock.c that is simplifies
+a deadlock
+in MPI.
+So here we should run this program with
+two processes.
+Each process gets its own rank and then
+the rank of the other process is one
+minus my rank. So of course process
+zero,
+the other process is process one and for
+process one the other process is process
+zero. Then both of them try to send a
+message, [clears throat] so a single
+integer with a value one to the other
+process, so to the process rank with tag
+zero.
+The problem is that these send here is
+blocking and synchronous. Synchronous
+means that the process waits for an
+acknowledgement
+from the other process. So the other
+process should successfully receive the
+message
+before the sending process can continue.
+So both processes here are waiting for
+the other. So they are both blocked at
+the MPI synchronous send and none of
+them can post the receive. So what we
+expect here is that if we run this
+program,
+it does not terminate because both
+processes are blocked waiting for the
+other. Let's see if this is the case.
+Okay, so MPI run minus MP to deadlock. I
+already compiled it and that's the case.
+So I'm blocked here.
+So now
+there are multiple ways to solve this
+problem. I suggest that you try
+to look at the videos of the lectures
+and try the possible solutions yourself
+and then you can check the code. So if
+you go on the branch solutions,
+so git checkout solutions,
+you can find here
+various
+possibilities. So deadlock avoidance
+using i send, deadlock avoidance using
+send and receive.
+Okay? So try to experiment yourself with
+this.
+I prepared for you
+a few other exercises for the
+point-to-point communication. In
+particular, the ping pong program asks
+you to write a program where two
+processes continuously exchange one
+message for a given number of rounds. In
+this case, 100.
+You can find this template in the main
+branch or you can find the solution
+under the solutions branch. I invite you
+to try to write the program and then
+check the solutions and in the case
+discuss
+in class.
+Another program is ring, which is a
+generalization of ping pong. In this
+case, you have n processes and they
+exchange a message in a ring. So process
+zero sends a message to process one,
+process one forwards the message to
+process two, then to process three, and
+so on and so forth. When we reach the
+last
+process, the process sends back to
+process zero and we want to make a given
+number of rounds
+around the ring.
+Okay, also in this case, you can find
+the solutions under the solutions
+branch.
+Okay, so
+the last code that we see for the MPI
+point-to-point communication is probing.
+Probing is used when the receiver
+does not statically know
+the some information about the messages
+it will receive. So, for example, the
+sender or
+the size of the messages.
+Again, also for probe, I have a version
+in the main branch of the repository,
+which is just a template and you can try
+to complete it yourself or you can go on
+branch solutions and that's the one we
+will comment here.
+So, this code works by running two
+processes. One is the sender and the
+other one is the receiver.
+Basically, as usual, the I get my rank,
+then the other process as rank one minus
+my rank. If my rank is zero, then I am
+the sender, otherwise I am the receiver.
+So, here is the code of the sender
+inside the if branch and here is the
+code of the receiver inside the else
+branch.
+So, in the sender we create
+an array, a dynamic array by allocating
+10 integers.
+Then we initialize the array, so in
+position I we put number I. So, position
+zero number zero, position one number
+one and so on. And then we send
+all these messages to the other process.
+So,
+we are saying
+send the messages that are in the memory
+location messages.
+Send num messages
+of type integers. So the size of the
+buffer is 10 integers. Send them to the
+other processor
+with tag zero
+inside the communicator world.
+After the MPI send returns, so remember
+that MPI send is a blocking send,
+although not synchronous. So it means
+that when it returns, possibly the
+message is not been delivered yet to the
+receiver, but for sure we can reuse, we
+can do whatever we want with the buffer
+with messages. So in this case we simply
+free, deallocate the memory of messages.
+Okay? That's perfectly safe because we,
+the MPI send returns when
+it is safe to do so.
+So we can reuse messages as we want.
+Then the receiver, we assume that the
+receiver does not know at compile time
+how many messages we receive and from
+which
+process. So it probes. Probing means
+that I'm looking for messages, in this
+case from any source
+with any tag inside the communicator
+world, and all the information will be
+returned by probe when there is a
+message available inside the status data
+structure.
+Then, so probe returns when there is a
+message available, when there is at
+least one message available.
+And then
+status
+can be queried using some other
+procedures. So here, for example, I use
+the MPI get count to know the size of
+the message. Specifically, I am asking
+how many MPI integers are there inside
+the message.
+So here I will,
+MPI will fill these new messages with 10
+because the sender sent 10 integers
+inside the message.
+And then I can get the source and the
+tag of the
+message by referring directly to the
+fields of the data structure. So
+status.MPI_SOURCE
+and status.MPI_TAG.
+At this point I know how many
+how large is the message, so how many
+integers are there in the message and so
+I can allocate enough memory and then I
+can do a normal receive and then print
+out all the messages and then
+free the memory.
+Okay? So the point here is that I didn't
+know upfront the these information,
+source, tag and size of the message,
+number of integers inside the message
+and so I used probe to determine
+that information.

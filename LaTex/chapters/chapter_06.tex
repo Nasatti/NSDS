@@ -1,0 +1,398 @@
+\chapter{IoT Software and Distributed Embedded Systems with Contiki-NG}
+
+\section{IoT Software Fundamentals and Hardware Constraints}
+
+\subsection{From Human-Centered Internet to the Internet of Things}
+While the traditional Internet revolves around data created and consumed by human users (e.g., web pages), the \textbf{Internet of Things (IoT)} connects physical objects equipped with sensors, actuators, and microcontrollers to digital networks, shifting the focus toward machine-generated data exchanged autonomously without human intervention. This paradigm imposes engineering constraints orders of magnitude tighter than servers, laptops, or smartphones:
+
+\begin{itemize}
+    \item \textbf{Severe Resource Scarcity}: early IoT nodes such as the \textit{Tmote Sky} (matchbox-sized, powered by two AA batteries) deliver computing power comparable to a 1970s PDP-11. Even a modern System-on-Chip (SoC) such as the \textbf{Texas Instruments CC2650} integrates a \textbf{32-bit ARM Cortex-M3 CPU at $48\text{ MHz}$} (paired with a non-programmable ARM Cortex-M0 dedicated solely to driving the radio), \textbf{$20\text{ KB}$ of RAM}, and \textbf{$128\text{ KB}$ of flash} for program code, with a multi-protocol radio and onboard sensors (temperature, light, pressure, microphone) at roughly $29\text{ EUR}$.
+    \item \textbf{Energy as a First-Class Constraint}: devices are battery-powered and expected to run unattended for months or years. As demonstrated experimentally by attaching a Tmote Sky to a multimeter, the \textbf{radio transceiver} dominates the energy budget (CPU cost is negligible by comparison): keeping the radio continuously active yields roughly \textbf{8 days} of lifetime, whereas simple \textbf{radio duty-cycling} (switching the radio on only to transmit and immediately off afterward) drops idle current near zero and extends lifetime to roughly \textbf{9 months}—a two-orders-of-magnitude gain (Figure~\ref{fig:iot_duty_cycle_en}).
+    \item \textbf{Fragile Low-Power Wireless Links}: limited transmit energy results in weak RF signals vulnerable to noise and obstacles. Packet loss and corruption are not rare exceptions as in wired networks, but the \textbf{normal operating regime} IoT software must handle continuously.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/iot_device_anatomy.png}
+\caption{Abstract hardware anatomy of an IoT node (MCU, RAM/flash, radio, sensor/actuator ports, and power subsystem).}
+\label{fig:iot_device_anatomy_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/iot_duty_cycle.png}
+\caption{Impact of radio duty-cycling on battery lifetime in an embedded IoT node ($\sim 8$ days vs. $\sim 9$ months).}
+\label{fig:iot_duty_cycle_en}
+\end{figure}
+
+\subsection{Cloud-Centric IoT Architectures and Cross-Compilation}
+The dominant distributed architecture is \textbf{Cloud-Centric IoT} (Figure~\ref{fig:iot_cloud_arch_en}), partitioning application logic between constrained embedded nodes (programmed in C) and cloud platforms performing heavy storage and analytics. Intermediate \textbf{gateways} (or \textit{border routers}) operate at two possible levels:
+\begin{enumerate}
+    \item \textbf{Network-level only (2-tier split)}: the gateway routes packets between the low-power wireless mesh and the Internet without executing application logic.
+    \item \textbf{Application-level pre-processing (3-tier split)}: the gateway intercepts data and executes local filtering or aggregation logic before forwarding to the cloud.
+\end{enumerate}
+
+Unlike Linux, Windows, or macOS, an \textbf{embedded IoT OS} is not a separate runtime layer hosting dynamically loaded programs: it is a set of libraries (drivers, network stack, lightweight concurrency) \textbf{cross-compiled} on a host workstation (e.g., an x86\_64 laptop) and \textbf{statically linked} with the user application into a single monolithic binary flashed onto the target MCU (Figure~\ref{fig:iot_compilation_chain_en}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/iot_cloud_arch.png}
+\caption{Cloud-centric IoT architecture connecting sensors/actuators to cloud platforms via gateways.}
+\label{fig:iot_cloud_arch_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/iot_compilation_chain.png}
+\caption{Cross-compilation chain merging OS, protocol stack, and application into one flashable binary.}
+\label{fig:iot_compilation_chain_en}
+\end{figure}
+
+\section{Contiki-NG Architecture and Protothreads}
+
+\subsection{Concurrency Models: Multi-Threading vs. Event-Driven vs. Protothreads}
+\textbf{Contiki-NG} is a modern fork of Contiki focused on \textbf{RFC-compliant IPv6 networking}, \textbf{32-bit platforms}, portability, and minimal memory footprint, used in both academia and commercial IoT products. Choosing a concurrency model on $20\text{ KB}$ of RAM involves a direct trade-off between memory footprint and programming ergonomics:
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of Concurrency Models in Embedded IoT Operating Systems}
+\label{tab:concurrency_models_en}
+\begin{tabularx}{\textwidth}{p{2.6cm} X X X}
+\toprule
+\textbf{Model} & \textbf{Memory Footprint} & \textbf{Programming Style} & \textbf{Key Trade-Off} \\
+\midrule
+\textbf{Multi-thread} (e.g., RIOT) & High: one pre-allocated private stack per thread; hard to estimate worst-case depth. & Familiar sequential flow; easy porting of non-embedded code. & RAM over-provisioning or stack overflow risk. \\
+\textbf{Event-driven} (e.g., mBed, Zephyr) & Minimal: single shared stack across the entire application. & Non-blocking calls and asynchronous callbacks; explicit state machines. & Fragmented control flow (\textit{callback hell}), hard to debug. \\
+\textbf{Protothreads} (Contiki-NG) & Minimal: single shared stack plus a 2-byte \texttt{pt->lc} field per process. & Sequential C syntax with explicit cooperative yield macros. & Cannot preserve automatic stack variables across yields; no internal \texttt{switch}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/protothreads_stack.png}
+\caption{Protothreads combine sequential control flow with a single shared stack.}
+\label{fig:protothreads_stack_en}
+\end{figure}
+
+\subsection{Protothread Internals: Local Continuations and Critical Pitfalls}
+Contiki-NG implements protothreads purely via \textbf{C preprocessor macros} leveraging \textit{local continuations} (a \texttt{switch} on the source line number \texttt{\_\_LINE\_\_} stored in \texttt{pt->lc}, where \texttt{lc} stands for \textit{line of code}):
+\begin{itemize}
+    \item \texttt{PROCESS\_BEGIN()} expands to \texttt{switch(pt->lc) \{ case 0:}.
+    \item \texttt{PROCESS\_WAIT\_EVENT\_UNTIL(cond)} expands to \texttt{pt->lc = \_\_LINE\_\_; case \_\_LINE\_\_: if(!(cond)) return 0;}. When \texttt{cond} is false, the function returns and yields the CPU; upon resumption, the \texttt{switch} jumps directly to \texttt{case \_\_LINE\_\_:} without re-executing earlier statements.
+    \item \texttt{PROCESS\_END()} resets \texttt{pt->lc = 0;} and terminates the protothread.
+\end{itemize}
+
+Two \textbf{critical programming rules} follow directly from this macro expansion:
+\begin{enumerate}
+    \item \textbf{Local variables must be \texttt{static}}: because every yield executes a C \texttt{return}, the stack frame is destroyed and automatic variables lose their values upon resumption (e.g., a non-static \texttt{int count = 0;} prints garbage values instead of $0, 1, 2, \dots$). Declaring them \texttt{static} pre-allocates persistent storage in static RAM.
+    \item \textbf{Never use C \texttt{switch} statements inside a \texttt{PROCESS\_THREAD}}: because the protothread body is already wrapped in the macro-generated \texttt{switch(pt->lc)}, placing a user \texttt{switch} around yield macros corrupts the \texttt{case} jump targets.
+\end{enumerate}
+
+\subsection{Cooperative Scheduling and Event API}
+Protothreads use \textbf{cooperative scheduling}: no scheduler preempts one protothread for another; each process explicitly releases the MCU using the macros in Table~\ref{tab:protothread_api_en}.
+
+\begin{table}[htbp]
+\centering
+\caption{Core Contiki-NG Protothread Macros and Event API}
+\label{tab:protothread_api_en}
+\begin{tabularx}{\textwidth}{p{4.8cm} X}
+\toprule
+\textbf{Macro / Function} & \textbf{Operational Semantics} \\
+\midrule
+\texttt{PROCESS(p, "desc")} & Declares a protothread process and its descriptor. \\
+\texttt{AUTOSTART\_PROCESSES(\&p1, ...)} & Registers processes to start automatically at boot. \\
+\texttt{PROCESS\_WAIT\_EVENT()} & Yields CPU and waits for any incoming event (\texttt{ev}, \texttt{data}). \\
+\texttt{PROCESS\_WAIT\_EVENT\_UNTIL(c)} & Yields CPU; re-checks \texttt{c} on each event and resumes only when true. \\
+\texttt{PROCESS\_YIELD()} & Releases control and resumes upon the next event. \\
+\texttt{PROCESS\_PAUSE()} & Releases control and immediately reschedules itself (lets sibling processes boot). \\
+\texttt{process\_alloc\_event()} & Allocates a unique custom event ID (\texttt{process\_event\_t}). \\
+\texttt{process\_post(\&p, ev, data)} & Asynchronously posts event \texttt{ev} with payload pointer \texttt{data} to process \texttt{p}. \\
+\texttt{process\_poll(\&p)} & Explicitly requests execution of process \texttt{p}. \\
+\texttt{PROCESS\_EXIT()} / \texttt{process\_exit(\&p)} & Terminates the current process or forcibly kills process \texttt{p}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Simulation and Execution: Native Platform and COOJA}
+
+From the same C codebase, Contiki-NG compiles to three targets:
+\begin{enumerate}
+    \item \textbf{Real Embedded Hardware} (e.g., \texttt{TARGET=cc26x0-cc13x0}): cross-compiled for physical SoCs.
+    \item \textbf{Native Platform (\texttt{make TARGET=native})}: compiles as a Linux host binary (\texttt{./prog.native}), linking the entire Contiki-NG OS, protothreads, and network stack into one executable—ideal for debugging logic without radio hardware.
+    \item \textbf{COOJA Simulator + MSPSim Emulator}: located in \texttt{tools/cooja}, started via \texttt{ant run}. Simulations are stored as \textbf{scenarios} (\texttt{.csc} files) recording mote types, 2D placement, radio channel model, and a \textbf{random seed} for repeatable regression testing.
+\end{enumerate}
+
+\subsection{Mote Types and Wireless Channel Models in COOJA}
+COOJA allows \textbf{mixing different mote types} within the same simulation, trading off simulation speed against timing fidelity:
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of Mote Types and Wireless Channel Models in COOJA}
+\label{tab:cooja_models_en}
+\begin{tabularx}{\textwidth}{p{3.4cm} X X}
+\toprule
+\textbf{COOJA Component} & \textbf{Mechanism} & \textbf{Pros and Cons} \\
+\midrule
+\textbf{Cooja Mote} & Native C code executed inside the JVM via JNI; unbounded RAM. & Very fast, but local CPU processing takes \textbf{zero simulated time}: timing-dependent race conditions or deadlocks may be masked. \\
+\textbf{Sky Mote (MSPSim)} & Instruction-by-instruction MSP430 microcontroller emulation. & Slower, but faithfully captures CPU timing, memory limits, and \texttt{rtimer} deadlines. \\
+\textbf{UDGM} (Constant / Distance Loss) & Green circle = communication range (100\% reception); gray circle = interference range (noise only). & Fast and intuitive; \textit{Distance Loss} attenuates received power with distance (important for RSSI-based protocols). \\
+\textbf{DGRM} (Directed Graph) & Explicit point-to-point links (like virtual cables). & No interference or hidden terminals; ideal for deterministic protocol tests. \\
+\textbf{MRM} (Multipath Ray-Tracer) & Models obstacles, ground reflections, and background noise. & Highest physical fidelity, but \textbf{10--12$\times$ slower}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+COOJA also supports \textbf{Disturber Motes} (to inject $2.4\text{ GHz}$ Wi-Fi/Bluetooth interference), binary packet inspection via \textit{Radio Messages}, per-node log filtering in \textit{Mote Output}, and a \textbf{Speed Limit} (e.g., \textbf{100\%} for real-time).
+
+\section{Contiki-NG Timers}
+All Contiki-NG timers build upon a base \texttt{timer} library requiring manual polling (rarely used directly). Four higher-level abstractions cover application and real-time needs (Table~\ref{tab:timers_en}):
+
+\begin{table}[htbp]
+\centering
+\caption{Contiki-NG Timer Abstractions and Scheduling Semantics}
+\label{tab:timers_en}
+\begin{tabularx}{\textwidth}{p{1.8cm} p{2.9cm} X X}
+\toprule
+\textbf{Timer} & \textbf{Mechanism} & \textbf{Clock \& Time} & \textbf{Characteristics and Use Case} \\
+\midrule
+\texttt{timer} & Passive (\texttt{timer\_expired}) & \texttt{CLOCK\_SECOND} (relative) & Manual polling; rarely used directly. \\
+\texttt{etimer} & Posts \texttt{PROCESS\_EVENT\_TIMER} & \texttt{CLOCK\_SECOND} (relative) & Cooperative periodic protothread wakeups (\texttt{etimer\_set} / \texttt{etimer\_reset}). \\
+\texttt{stimer} & Passive, seconds & Seconds ($1\text{ s}$) & Long intervals (hours/days) avoiding tick overflow. \\
+\texttt{ctimer} & Cooperative async callback & \texttt{CLOCK\_SECOND} (relative) & Interval is a \textbf{lower bound}: waits for the running protothread to yield. \\
+\texttt{rtimer} & Preemptive interrupt callback & \texttt{RTIMER\_SECOND} (\textbf{absolute}: \texttt{RTIMER\_NOW() + dt}) & Requires \texttt{rtimer\_init()}; \textbf{only} preemptive mechanism (``execute now''). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/timers_ctimer_vs_rtimer.png}
+\caption{Execution semantics: \texttt{ctimer} waits for cooperative completion, whereas \texttt{rtimer} immediately preempts the running protothread.}
+\label{fig:timers_ctimer_vs_rtimer_en}
+\end{figure}
+
+\section{IoT Networking: Multi-Hop, 6LoWPAN, RPL, and Application Protocols}
+
+\subsection{Friis Transmission Equation and Multi-Hop Motivation}
+In low-power wireless links, the ratio of received power $P_r$ to transmitted power $P_t$ at distance $R$ follows the \textbf{Friis transmission equation}:
+\begin{equation}
+\frac{P_r}{P_t} = G_t \, G_r \left(\frac{\lambda}{4\pi R}\right)^2
+\end{equation}
+where antenna gains $G_t, G_r$ and wavelength $\lambda$ are fixed by hardware and frequency band. Because $R$ appears \textbf{quadratically} in the denominator, \textbf{doubling distance} (e.g., $2\text{ m} \to 4\text{ m}$) while preserving $P_r / P_t \ge 0.5$ requires \textbf{$4\times$ the transmit power}. Consequently, IoT networks replace energy-hungry long hops with short-range \textbf{multi-hop mesh networks} (like crossing a river via stepping stones), supported by adaptive routing protocols that recover from link failures and obstacles at runtime.
+
+\subsection{The IoT Protocol Stack: 802.15.4, 6LoWPAN, and Transport}
+No single IoT protocol stack fits every deployment (Figure~\ref{fig:iot_protocol_stack_en}); bottom-layer radio choices strongly constrain upper layers:
+\begin{itemize}
+    \item \textbf{Physical/MAC}: \textbf{IEEE 802.15.4} ($127\text{ B}$ max frame, $250\text{ kbps}$) prioritizes low energy, but suffers from broadcast interference, hidden/exposed terminals, and duty-cycling.
+    \item \textbf{IPv6 and 6LoWPAN Adaptation}: IPv4 address exhaustion mandates \textbf{IPv6} (link-local \texttt{fe80::/64} vs. routable \texttt{fd00::/64}, Figure~\ref{fig:ipv6_addresses_en}). Because IPv6's $40\text{ B}$ header and $1280\text{ B}$ minimum MTU do not fit $127\text{ B}$ 802.15.4 frames, \textbf{6LoWPAN} provides \textbf{header compression}, \textbf{packet fragmentation/reassembly}, and \textbf{IPv6 address resolution} (Figure~\ref{fig:sixlowpan_header_en}).
+    \item \textbf{Transport — Why (Not) TCP}: designed for wired links, TCP misinterprets wireless packet-loss bursts as congestion and throttles throughput, while incurring heavy RAM and energy overhead for 3-way handshakes, ACKs, and connection state. IoT systems therefore often favor \textbf{UDP} with selective application-layer reliability.
+    \item \textbf{Application Layer}:
+    \begin{itemize}
+        \item \textbf{HTTP 1.1}: text-based, large packets over TCP, poor server-push support.
+        \item \textbf{CoAP (Constrained Application Protocol)}: RESTful but compact \textbf{binary} format over \textbf{UDP} with optional reliability and an \textbf{Observer} pattern (asynchronous peerwise pub/sub).
+        \item \textbf{MQTT / AMQP / XMPP}: brokered pub/sub messaging protocols (lightweight MQTT, richer AMQP, and XMPP originally created for ICQ group chat and ported to IoT).
+    \end{itemize}
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_06/iot_protocol_stack.png}
+\caption{IoT protocol stack from low-power physical layers up to application protocols.}
+\label{fig:iot_protocol_stack_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/ipv6_addresses.png}
+\caption{IPv6 addressing in Contiki-NG: link-local (\texttt{fe80::/64}) vs. routable prefix (\texttt{fd00::/64}).}
+\label{fig:ipv6_addresses_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/sixlowpan_header.png}
+\caption{6LoWPAN header compression and fragmentation enabling IPv6 over IEEE 802.15.4.}
+\label{fig:sixlowpan_header_en}
+\end{figure}
+
+\subsection{RPL Routing and the \texttt{simple-udp} API}
+Alongside \textbf{Thread} (widely adopted in smart-home automation), \textbf{RPL (Routing Protocol for Low-Power and Lossy Networks)} is the standard IPv6 IoT routing protocol. RPL constructs a \textbf{DODAG} tree rooted at the Internet-connected gateway (\textit{DAG root} / Border Router, Figure~\ref{fig:rpl_dodag_en}), optimized for dominant \textit{many-to-one} traffic from sensors to the cloud:
+\begin{itemize}
+    \item \textbf{DIO Messages and Objective Functions}: the root periodically disseminates \textbf{DIO (DODAG Information Object)} packets downward; nodes score neighbors via an \textit{Objective Function} to choose a preferred parent:
+    \begin{itemize}
+        \item \textbf{OF0}: picks the first ``good-enough'' parent plus a backup; minimal CPU overhead, but routes may be suboptimal or unstable.
+        \item \textbf{MRHOF (Minimum Rank with Hysteresis OF)}: evaluates link quality (e.g., ETX) with \textbf{hysteresis} to prevent parent flapping, at higher processing cost.
+    \end{itemize}
+    \item \textbf{DAO Messages — Storing vs. Non-Storing Mode}: for downward (\textit{one-to-many}) and peer-to-peer traffic, nodes advertise themselves upward via \textbf{DAO (Destination Advertisement Object)} messages. In \textbf{storing mode}, intermediate nodes cache downward subtree routes (allowing shortcuts at the first common ancestor, costing RAM); in \textbf{non-storing mode}, only the root holds downward state (zero intermediate RAM cost, but peer traffic stretches up to the root).
+    \item \textbf{\texttt{simple-udp} API and Self-Healing}: the server initializes the root via \texttt{NETSTACK\_ROUTING.root\_start()} and registers a socket via \texttt{simple\_udp\_register(\&conn, local\_port, remote\_addr, remote\_port, rx\_callback)}. Clients check \texttt{NETSTACK\_ROUTING.node\_is\_reachable()} and fetch the root address via \texttt{NETSTACK\_ROUTING.get\_root\_ipaddr(\&dest)}, sending packets with \texttt{simple\_udp\_sendto(\&conn, buf, len, \&dest)} (passing \texttt{NULL} as \texttt{remote\_addr} when destinations vary per packet). Random timer \textbf{jitter} desynchronizes node transmissions. Under link failure or mobility, RPL repairs the DODAG via multi-hop parents at the cost of brief packet loss during convergence.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{img/chapter_06/rpl_dodag.png}
+\caption{RPL DODAG tree-shaped topology rooted at the border router.}
+\label{fig:rpl_dodag_en}
+\end{figure}
+
+\section{Application-Layer Messaging: MQTT over RPL and Border Router}
+To bridge an RPL/6LoWPAN mesh to the Internet and external brokers (e.g., Mosquitto on the host at \texttt{fd00::1} or \texttt{mqtt.neslab.it:3200}), Contiki-NG runs a dedicated \textbf{RPL Border Router} (\texttt{examples/rpl-border-router}) acting simultaneously as DODAG root and IPv6/6LoWPAN $\leftrightarrow$ IPv4/IPv6 gateway (Figures~\ref{fig:rpl_border_router_en} and~\ref{fig:mqtt_over_rpl_en}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/rpl_border_router.png}
+\caption{RPL Border Router bridging the 6LoWPAN/RPL mesh to the host machine (\texttt{fd00::1}).}
+\label{fig:rpl_border_router_en}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{img/chapter_06/mqtt_over_rpl.png}
+\caption{End-to-end MQTT-over-RPL integration with a local or remote Mosquitto broker.}
+\label{fig:mqtt_over_rpl_en}
+\end{figure}
+
+\subsection{Contiki-NG MQTT API, Limitations, and COOJA Bridge Setup}
+Contiki-NG implements \textbf{MQTT v3.1} over TCP/RPL supporting \textbf{QoS 0} and \textbf{QoS 1}: \textbf{QoS 2 is omitted} because its 4-way handshake is too memory-intensive for constrained motes.
+\begin{itemize}
+    \item \texttt{mqtt\_register(\&conn, \&app\_proc, client\_id, event\_callback, max\_seg\_size)}: binds the connection to a single \texttt{event\_callback} multiplexing both incoming publishes (\texttt{MQTT\_EVENT\_PUBLISH}) and lifecycle notifications (\texttt{MQTT\_EVENT\_CONNECTED}, QoS 1 \texttt{MQTT\_EVENT\_PUBACK}, disconnects); handlers switch on \texttt{event} first.
+    \item \texttt{mqtt\_connect(\&conn, host, port, keep\_alive)}: opens the TCP session to the broker and schedules keep-alive pings.
+    \item \texttt{mqtt\_subscribe(\&conn, \&mid, topic, qos\_level)} and \texttt{mqtt\_publish(\&conn, \&mid, topic, payload, size, qos\_level, retain)}: subscribe and publish messages (with optional \texttt{retain}).
+    \item \textbf{Mandatory COOJA Setup (\texttt{examples/mqtt-demo})}:
+    \begin{enumerate}
+        \item Set COOJA's \textbf{Speed Limit to 100\%} (real-time), required whenever simulated motes interact with a real external Linux Mosquitto broker.
+        \item Run \texttt{make TARGET=connect-router-cooja} on the host (\texttt{sudo} password: \texttt{user}) to attach the Serial Socket/TUN bridge; only once the bridge is active does the border router form the DODAG and allow MQTT clients to connect to \texttt{fd00::1}.
+    \end{enumerate}
+\end{itemize}
+
+\section{Review Questions, Lab Solutions, and Exam Patterns}
+
+\subsection{Analytical Review Questions}
+\begin{enumerate}
+    \item \textbf{What are the two main programming pitfalls of Contiki-NG protothreads?} (1) Non-\texttt{static} local variables lose their values across yields because returning destroys the stack frame; (2) user \texttt{switch} statements must not wrap yield macros because they collide with the macro-generated \texttt{switch(pt->lc)}.
+    \item \textbf{How do \texttt{ctimer} and \texttt{rtimer} differ semantically?} \texttt{ctimer} is cooperative, takes a relative \texttt{CLOCK\_SECOND} interval acting as a \textit{lower bound}, and waits for the running protothread to yield; \texttt{rtimer} requires \texttt{rtimer\_init()}, takes an absolute timestamp (\texttt{RTIMER\_NOW() + dt}), and is the only mechanism that preempts running protothreads.
+    \item \textbf{Why use Sky Motes (MSPSim) instead of Cooja Motes when debugging \texttt{rtimer} or race conditions?} Cooja Motes execute native C on the JVM with zero simulated CPU time, masking timing-dependent bugs, whereas MSPSim emulates the MSP430 instruction by instruction.
+    \item \textbf{What is the trade-off between RPL Storing Mode and Non-Storing Mode?} Storing mode caches DAO tables on intermediate nodes to enable local subtree shortcuts at higher RAM cost; non-storing mode saves intermediate RAM but forces all peer traffic up to the root.
+\end{enumerate}
+
+\subsection{Lab 1 — Exercise 1: Producer-Consumer with Protothreads and Events}
+\textbf{Problem}: Implement a fixed-size shared queue (\texttt{LEN = 3}) with two protothreads (producer and consumer) operating at random intervals; when full or empty, the blocked protothread must suspend via events (no timers for polling).
+
+\begin{lstlisting}[language=C, caption={Complete Solution Lab 1 Ex. 1: Producer-Consumer (\texttt{ex1.c})}]
+#include "contiki.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#define LEN 3
+#define MAX_FOR_TIMER 2
+
+PROCESS(producer_process, "Producer process");
+PROCESS(consumer_process, "Consumer process");
+AUTOSTART_PROCESSES(&producer_process, &consumer_process);
+
+static process_event_t producer_event, consumer_event;
+static int queue[LEN];
+
+PROCESS_THREAD(producer_process, ev, data) {
+  static struct etimer timer_p;
+  static int i, pushed, random_p;
+  PROCESS_BEGIN();
+  PROCESS_PAUSE(); /* Allow consumer to boot and allocate its event */
+  producer_event = process_alloc_event();
+
+  while(1) {
+    pushed = 0;
+    for(i = 0; i < LEN; i++) {
+      if(queue[i] == 0) { queue[i] = i + 1; pushed = 1; break; }
+    }
+    if(!pushed) {
+      PROCESS_WAIT_EVENT_UNTIL(ev == consumer_event); /* Event-based suspension */
+    } else {
+      process_post(&consumer_process, producer_event, NULL);
+      random_p = (rand() % MAX_FOR_TIMER) + 1;
+      etimer_set(&timer_p, CLOCK_SECOND * random_p);
+      PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer_p));
+    }
+  }
+  PROCESS_END();
+}
+
+PROCESS_THREAD(consumer_process, ev, data) {
+  static struct etimer timer_c;
+  static int i, random_c;
+  PROCESS_BEGIN();
+  consumer_event = process_alloc_event();
+
+  while(1) {
+    if(queue[0] != 0) {
+      for(i = 0; i < LEN; i++) {
+        if(queue[i] == 0) { queue[i - 1] = 0; break; }
+        else if(i == LEN - 1) { queue[i] = 0; }
+      }
+      process_post(&producer_process, consumer_event, NULL);
+      random_c = (rand() % MAX_FOR_TIMER) + 1;
+      etimer_set(&timer_c, CLOCK_SECOND * random_c);
+      PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer_c));
+    } else {
+      PROCESS_WAIT_EVENT_UNTIL(ev == producer_event);
+    }
+  }
+  PROCESS_END();
+}
+\end{lstlisting}
+
+\subsection{Lab 1 — Exercise 2: Aligning \texttt{ctimer} and \texttt{rtimer} Expiration}
+\textbf{Problem}: Align \texttt{ctimer} and \texttt{rtimer} expirations in COOJA with MSPSim. Scheduling the \texttt{ctimer} with delay \texttt{0} from inside \texttt{rtimer\_callback} fires the cooperative callback immediately upon returning from the real-time interrupt:
+
+\begin{lstlisting}[language=C, caption={Solution Lab 1 Ex. 2: Synchronizing ctimer and rtimer (\texttt{ex2.c})}]
+static struct ctimer print_ctimer;
+static struct rtimer print_rtimer;
+#define RTIMER_HARD_INTERVAL (2 * RTIMER_SECOND)
+
+static void ctimer_callback(void *data) { printf("%s", (char *)data); }
+
+static void rtimer_callback(struct rtimer *t, void *data) {
+  printf("%s", (char *)data);
+  ctimer_set(&print_ctimer, 0, ctimer_callback, "Hello world CT\n");
+  rtimer_set(&print_rtimer, RTIMER_NOW() + RTIMER_HARD_INTERVAL, 0,
+             rtimer_callback, "Hello world RT\n");
+}
+
+PROCESS_THREAD(hello_world_ctimer, ev, data) {
+  PROCESS_BEGIN();
+  rtimer_init(); /* Mandatory before rtimer_set */
+  rtimer_set(&print_rtimer, RTIMER_NOW() + RTIMER_HARD_INTERVAL, 0,
+             rtimer_callback, "Hello world RT\n");
+  PROCESS_WAIT_EVENT(); /* Keeps native process alive */
+  PROCESS_END();
+}
+\end{lstlisting}
+
+\subsection{Lab 1 — Exercise 3: UDP Ping-Pong over RPL with Loss Recovery}
+\textbf{Problem}: A client sends a counter to the DAG-root server over UDP/RPL; the server replies with \texttt{count + 1} up to \texttt{STOP}. If a packet is lost, a $60\text{ s}$ \texttt{etimer} watchdog on the client expires, resets \texttt{count = 0}, and restarts the exchange:
+
+\begin{lstlisting}[language=C, caption={Key Excerpt Lab 1 Ex. 3: UDP Client over RPL with Watchdog (\texttt{ex3-client.c})}]
+static void udp_rx_callback(struct simple_udp_connection *c,
+    const uip_ipaddr_t *sender_addr, uint16_t sender_port,
+    const uip_ipaddr_t *receiver_addr, uint16_t receiver_port,
+    const uint8_t *data, uint16_t datalen) {
+  etimer_restart(&timer); /* Reset watchdog on valid reply */
+  if(count > STOP) { done = true; return; }
+  unsigned temp = *(unsigned *)data;
+  if(temp == count + 1) {
+    count = temp + 1;
+    simple_udp_sendto(&udp_conn, &count, sizeof(count), sender_addr);
+  }
+}
+/* In PROCESS_THREAD: wait for NETSTACK_ROUTING.node_is_reachable() and
+   NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr), send count=0, and
+   retransmit in while(!done) if the 60s watchdog timer expires. */
+\end{lstlisting}
+
+\subsection{Recurring Patterns in Past Evaluation Labs (Politecnico di Milano)}
+Past Contiki-NG Evaluation Labs highlight two recurring design patterns:
+\begin{itemize}
+    \item \textbf{RPL Topology Monitoring (Eval Lab 2024)}: client nodes query their preferred parent (\texttt{rpl\_parent\_get\_ipaddr}) and periodically transmit a \texttt{struct} containing \texttt{(my\_addr, parent\_addr)} with random jitter via \texttt{simple\_udp\_sendto} to the root; the root server maintains a node table with last-seen timestamps and runs a separate protothread with an \texttt{etimer} to print the topology and evict nodes silent for 3+ minutes.
+    \item \textbf{Stateful Distributed Lock Server over UDP/RPL (Eval Lab 2025)}: the root server manages a shared value via \texttt{LOCK}, \texttt{READ}, and \texttt{WRITE} UDP commands, verifying lock ownership with \texttt{uip\_ipaddr\_cmp(\&owner, sender\_addr)} and scheduling a \textbf{\texttt{ctimer}} to automatically release expired locks (restarting the \texttt{ctimer} on renewal by the same client).
+\end{itemize}
